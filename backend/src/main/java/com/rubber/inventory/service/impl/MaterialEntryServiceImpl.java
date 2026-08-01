@@ -133,7 +133,12 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 dto.getBatchNo(),
                 dto.getQuantity(),
                 dto.getUnitPrice(),
-                material.getShelfLifeDays()
+                material.getShelfLifeDays(),
+                Constants.CHANGE_TYPE_IN,
+                Constants.BIZ_TYPE_MATERIAL_ENTRY,
+                entry.getId(),
+                entry.getEntryNo(),
+                "原料入库"
         );
 
         log.info("原料入库成功: 单号={}, 原料={}, 数量={}", entry.getEntryNo(), material.getMaterialName(), dto.getQuantity());
@@ -147,13 +152,19 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
             throw new BusinessException(ResultCode.DATA_NOT_FOUND, "入库记录不存在");
         }
 
-        // 先回滚原有库存
-        inventoryService.decreaseStock(
+        // 先回滚原有库存（严格作用于原单据批次，批次不足时直接拦截）
+        checkBatchStockForRollback(oldEntry.getMaterialId(), oldEntry.getWarehouseId(),
+                oldEntry.getBatchNo(), oldEntry.getQuantity());
+        inventoryService.decreaseStockStrict(
                 Constants.ITEM_TYPE_MATERIAL,
                 oldEntry.getMaterialId(),
                 oldEntry.getWarehouseId(),
                 oldEntry.getBatchNo(),
-                oldEntry.getQuantity()
+                oldEntry.getQuantity(),
+                Constants.BIZ_TYPE_MATERIAL_ENTRY,
+                oldEntry.getId(),
+                oldEntry.getEntryNo(),
+                "入库单修改回滚"
         );
 
         // 更新入库记录
@@ -178,7 +189,12 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 dto.getBatchNo(),
                 dto.getQuantity(),
                 dto.getUnitPrice(),
-                material != null ? material.getShelfLifeDays() : null
+                material != null ? material.getShelfLifeDays() : null,
+                Constants.CHANGE_TYPE_IN,
+                Constants.BIZ_TYPE_MATERIAL_ENTRY,
+                entry.getId(),
+                entry.getEntryNo(),
+                "原料入库（修改）"
         );
 
         log.info("原料入库更新成功: 单号={}", entry.getEntryNo());
@@ -192,13 +208,19 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
             throw new BusinessException(ResultCode.DATA_NOT_FOUND, "入库记录不存在");
         }
 
-        // 回滚库存
-        inventoryService.decreaseStock(
+        // 回滚库存（严格作用于原单据批次，批次不足时直接拦截）
+        checkBatchStockForRollback(entry.getMaterialId(), entry.getWarehouseId(),
+                entry.getBatchNo(), entry.getQuantity());
+        inventoryService.decreaseStockStrict(
                 Constants.ITEM_TYPE_MATERIAL,
                 entry.getMaterialId(),
                 entry.getWarehouseId(),
                 entry.getBatchNo(),
-                entry.getQuantity()
+                entry.getQuantity(),
+                Constants.BIZ_TYPE_MATERIAL_ENTRY,
+                entry.getId(),
+                entry.getEntryNo(),
+                "入库单删除回滚"
         );
 
         this.removeById(id);
@@ -244,6 +266,19 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
         }
 
         return vo;
+    }
+
+    /**
+     * 回滚前置校验：原单据批次当前库存必须足够覆盖回滚数量，否则拦截并提示先核实批次库存
+     */
+    private void checkBatchStockForRollback(Long materialId, Long warehouseId, String batchNo, BigDecimal rollbackQuantity) {
+        BigDecimal batchStock = inventoryService.getAvailableStock(
+                Constants.ITEM_TYPE_MATERIAL, materialId, warehouseId, batchNo);
+        if (batchStock.compareTo(rollbackQuantity) < 0) {
+            throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH,
+                    "原入库批次[" + batchNo + "]库存不足（当前: " + batchStock + "，需回滚: " + rollbackQuantity
+                            + "），该批次库存已被其他操作消耗，请先核实批次库存后再操作");
+        }
     }
 
     private Long getCurrentUserId() {

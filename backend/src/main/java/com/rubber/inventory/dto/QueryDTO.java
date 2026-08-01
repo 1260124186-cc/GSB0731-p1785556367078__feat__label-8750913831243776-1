@@ -64,4 +64,44 @@ public class QueryDTO {
      * 物料类型
      */
     private String itemType;
+
+    /**
+     * 物料ID
+     */
+    private Long itemId;
+
+    /**
+     * 批次号
+     */
+    private String batchNo;
+
+    /**
+     * 异动类型：IN-入库，OUT-出库，ADJUST-人工调整
+     */
+    private String changeType;
+
+    /**
+     * 异常类型：NORMAL-正常出入库，MANUAL_ADJUST-人工调整，ABNORMAL-异常波动，REPEAT-重复操作
+     */
+    private String anomalyType;
+
+    /**
+     * 库存来源：MATERIAL_ENTRY-原料入库，PRODUCT_OUTBOUND-产品出库，MANUAL_ADJUST-手动调整
+     */
+    private String bizType;
+
+    /**
+     * 操作人ID
+     */
+    private Long operatorId;
+
+    /**
+     * 规格（模糊匹配原料/产品规格）
+     */
+    private String spec;
+
+    /**
+     * 有效状态：NORMAL-有效，EXPIRING-临期，EXPIRED-已过期
+     */
+    private String validStatus;
 }
