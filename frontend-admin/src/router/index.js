@@ -120,6 +120,12 @@ const asyncRoutes = [
         meta: { title: '库存预警', roles: ['ADMIN', 'WAREHOUSE'] }
       },
       {
+        path: 'trace',
+        name: 'InventoryTrace',
+        component: () => import('@/views/inventory/trace/index.vue'),
+        meta: { title: '批次追踪', roles: ['ADMIN', 'WAREHOUSE', 'USER'] }
+      },
+      {
         path: 'check',
         name: 'InventoryCheck',
         component: () => import('@/views/inventory/check/index.vue'),

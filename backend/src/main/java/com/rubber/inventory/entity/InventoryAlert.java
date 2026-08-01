@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -30,9 +31,29 @@ public class InventoryAlert extends BaseEntity {
     private Long itemId;
 
     /**
-     * 预警类型：LOW_STOCK-库存不足，OVER_STOCK-库存超限，EXPIRING-即将过期
+     * 仓库ID
+     */
+    private Long warehouseId;
+
+    /**
+     * 批次号
+     */
+    private String batchNo;
+
+    /**
+     * 预警类型：LOW_STOCK-库存不足，OVER_STOCK-库存超限，EXPIRING-即将过期，NEAR_THRESHOLD-接近阈值
      */
     private String alertType;
+
+    /**
+     * 预警来源：SCHEDULED-定时扫描，REALTIME-实时触发，MANUAL-手工
+     */
+    private String alertSource;
+
+    /**
+     * 预警级别：INFO-提示，WARNING-警告，CRITICAL-严重
+     */
+    private String alertLevel;
 
     /**
      * 预警消息
@@ -40,9 +61,29 @@ public class InventoryAlert extends BaseEntity {
     private String alertMessage;
 
     /**
-     * 是否已处理：0-未处理，1-已处理
+     * 触发条件
+     */
+    private String triggerCondition;
+
+    /**
+     * 触发时当前库存快照
+     */
+    private BigDecimal currentStock;
+
+    /**
+     * 触发时阈值快照
+     */
+    private BigDecimal threshold;
+
+    /**
+     * 是否已处理：0-未处理，1-已处理（与handleStatus同步）
      */
     private Integer isHandled;
+
+    /**
+     * 处理状态：PENDING-待处理，PROCESSING-处理中，RESOLVED-已处理，IGNORED-已忽略
+     */
+    private String handleStatus;
 
     /**
      * 预警时间

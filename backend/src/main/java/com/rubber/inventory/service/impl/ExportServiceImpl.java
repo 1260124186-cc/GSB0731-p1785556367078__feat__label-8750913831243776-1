@@ -14,6 +14,7 @@ import com.itextpdf.layout.element.Table;
 import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
 import com.rubber.inventory.service.ExportService;
+import com.rubber.inventory.vo.InventoryMovementVO;
 import com.rubber.inventory.vo.MaterialEntryVO;
 import com.rubber.inventory.vo.ProductOutboundVO;
 import jakarta.servlet.http.HttpServletResponse;
@@ -342,7 +343,135 @@ public class ExportServiceImpl implements ExportService {
         }
     }
 
+    @Override
+    public void exportInventoryMovementsToExcel(List<InventoryMovementVO> movements, HttpServletResponse response) {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("库存异动流水");
+
+            CellStyle headerStyle = createHeaderStyle(workbook);
+            CellStyle dataStyle = createDataStyle(workbook);
+
+            String[] headers = {"异动单号", "物料名称", "批次号", "仓库", "异动类型", "方向", "变化数量", "单位",
+                    "变化前", "变化后", "来源单号", "异常标记", "操作人", "异动时间", "备注"};
+            Row headerRow = sheet.createRow(0);
+            for (int i = 0; i < headers.length; i++) {
+                org.apache.poi.ss.usermodel.Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, 4000);
+            }
+
+            int rowNum = 1;
+            for (InventoryMovementVO m : movements) {
+                Row row = sheet.createRow(rowNum++);
+                createCell(row, 0, m.getMovementNo(), dataStyle);
+                createCell(row, 1, m.getItemName(), dataStyle);
+                createCell(row, 2, m.getBatchNo(), dataStyle);
+                createCell(row, 3, m.getWarehouseName(), dataStyle);
+                createCell(row, 4, movementTypeName(m.getMovementType()), dataStyle);
+                createCell(row, 5, directionName(m.getDirection()), dataStyle);
+                createCell(row, 6, formatDecimal(m.getQuantity()), dataStyle);
+                createCell(row, 7, m.getUnit(), dataStyle);
+                createCell(row, 8, formatDecimal(m.getBeforeQuantity()), dataStyle);
+                createCell(row, 9, formatDecimal(m.getAfterQuantity()), dataStyle);
+                createCell(row, 10, m.getSourceNo(), dataStyle);
+                createCell(row, 11, anomalyTypeName(m.getAnomalyType()), dataStyle);
+                createCell(row, 12, m.getOperatorName(), dataStyle);
+                createCell(row, 13, formatDateTime(m.getMovementTime()), dataStyle);
+                createCell(row, 14, m.getRemark(), dataStyle);
+            }
+
+            String filename = "库存异动流水_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + ".xlsx";
+            setExcelResponse(response, filename);
+            workbook.write(response.getOutputStream());
+        } catch (IOException e) {
+            log.error("导出Excel失败", e);
+            throw new RuntimeException("导出Excel失败", e);
+        }
+    }
+
+    @Override
+    public void exportInventoryMovementsToPdf(List<InventoryMovementVO> movements, HttpServletResponse response) {
+        try {
+            String filename = "库存异动流水_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + ".pdf";
+            setPdfResponse(response, filename);
+
+            PdfWriter writer = new PdfWriter(response.getOutputStream());
+            PdfDocument pdf = new PdfDocument(writer);
+            Document document = new Document(pdf);
+
+            PdfFont font = createChineseFont();
+
+            document.add(new Paragraph("库存异动流水")
+                    .setFont(font).setFontSize(18).setTextAlignment(TextAlignment.CENTER).setMarginBottom(20));
+
+            float[] columnWidths = {80, 80, 70, 60, 50, 60, 60, 70, 70, 80};
+            Table table = new Table(UnitValue.createPointArray(columnWidths));
+            table.setWidth(UnitValue.createPercentValue(100));
+
+            String[] headers = {"异动单号", "物料名称", "批次号", "异动类型", "方向", "变化数量", "变化后", "异常标记", "操作人", "异动时间"};
+            for (String header : headers) {
+                Cell cell = new Cell()
+                        .add(new Paragraph(header).setFont(font).setFontSize(9))
+                        .setBackgroundColor(HEADER_BG_COLOR)
+                        .setFontColor(ColorConstants.WHITE)
+                        .setTextAlignment(TextAlignment.CENTER)
+                        .setPadding(5);
+                table.addHeaderCell(cell);
+            }
+
+            for (InventoryMovementVO m : movements) {
+                addPdfCell(table, m.getMovementNo(), font);
+                addPdfCell(table, m.getItemName(), font);
+                addPdfCell(table, m.getBatchNo(), font);
+                addPdfCell(table, movementTypeName(m.getMovementType()), font);
+                addPdfCell(table, directionName(m.getDirection()), font);
+                addPdfCell(table, formatDecimal(m.getQuantity()), font);
+                addPdfCell(table, formatDecimal(m.getAfterQuantity()), font);
+                addPdfCell(table, anomalyTypeName(m.getAnomalyType()), font);
+                addPdfCell(table, m.getOperatorName(), font);
+                addPdfCell(table, formatDateTime(m.getMovementTime()), font);
+            }
+
+            document.add(table);
+            document.close();
+        } catch (IOException e) {
+            log.error("导出PDF失败", e);
+            throw new RuntimeException("导出PDF失败", e);
+        }
+    }
+
     // ============== 工具方法 ==============
+
+    private String movementTypeName(String type) {
+        if (type == null) return "";
+        switch (type) {
+            case "ENTRY": return "入库";
+            case "OUTBOUND": return "出库";
+            case "ADJUST": return "人工调整";
+            case "CHECK_DIFF": return "盘点差异";
+            default: return type;
+        }
+    }
+
+    private String directionName(String direction) {
+        if (direction == null) return "";
+        return "IN".equals(direction) ? "增加" : "OUT".equals(direction) ? "减少" : direction;
+    }
+
+    private String anomalyTypeName(String type) {
+        if (type == null) return "";
+        switch (type) {
+            case "NORMAL": return "正常";
+            case "ABNORMAL_FLUCTUATION": return "异常波动";
+            case "DUPLICATE_OP": return "重复操作";
+            default: return type;
+        }
+    }
+
+    private String formatDateTime(LocalDateTime dateTime) {
+        return dateTime != null ? dateTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : "";
+    }
 
     private PdfFont createChineseFont() throws IOException {
         return PdfFontFactory.createFont("STSong-Light", PdfEncodings.IDENTITY_H);

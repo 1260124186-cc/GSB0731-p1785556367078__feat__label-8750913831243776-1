@@ -42,4 +42,10 @@ public class InventoryVO {
     private LocalDate expiryDate;
 
     private Integer daysToExpiry;
+
+    /** 是否存在未处理预警（按 物料+仓库+批次 判定） */
+    private Boolean hasAlert;
+
+    /** 是否存在异常异动（按 物料+仓库+批次 判定） */
+    private Boolean hasAnomaly;
 }

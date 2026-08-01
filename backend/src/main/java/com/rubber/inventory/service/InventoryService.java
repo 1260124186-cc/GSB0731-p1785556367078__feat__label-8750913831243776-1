@@ -2,6 +2,7 @@ package com.rubber.inventory.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.rubber.inventory.common.PageResult;
+import com.rubber.inventory.dto.MovementContext;
 import com.rubber.inventory.dto.QueryDTO;
 import com.rubber.inventory.entity.Inventory;
 import com.rubber.inventory.vo.InventoryVO;
@@ -47,9 +48,22 @@ public interface InventoryService extends IService<Inventory> {
                        String batchNo, BigDecimal quantity, BigDecimal unitPrice, Integer shelfLifeDays);
 
     /**
+     * 增加库存（带异动上下文，记录流水并实时预警）
+     */
+    void increaseStock(String itemType, Long itemId, Long warehouseId, String storageLocation,
+                       String batchNo, BigDecimal quantity, BigDecimal unitPrice, Integer shelfLifeDays,
+                       MovementContext context);
+
+    /**
      * 减少库存
      */
     void decreaseStock(String itemType, Long itemId, Long warehouseId, String batchNo, BigDecimal quantity);
+
+    /**
+     * 减少库存（带异动上下文，记录流水并实时预警）
+     */
+    void decreaseStock(String itemType, Long itemId, Long warehouseId, String batchNo, BigDecimal quantity,
+                       MovementContext context);
 
     /**
      * 获取库存统计

@@ -1,11 +1,16 @@
 package com.rubber.inventory.controller;
 
+import com.rubber.inventory.annotation.OperationLog;
+import com.rubber.inventory.common.Constants;
 import com.rubber.inventory.common.PageResult;
 import com.rubber.inventory.common.Result;
+import com.rubber.inventory.dto.MovementContext;
 import com.rubber.inventory.dto.QueryDTO;
+import com.rubber.inventory.security.SecurityUser;
 import com.rubber.inventory.service.InventoryService;
 import com.rubber.inventory.vo.InventoryVO;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -66,7 +71,9 @@ public class InventoryController {
      * 手动调整库存（入库）
      */
     @PostMapping("/adjust")
-    public Result<Void> adjustStock(@RequestBody Map<String, Object> params) {
+    @OperationLog(module = "库存管理", operation = "手动调整库存")
+    public Result<Void> adjustStock(@RequestBody Map<String, Object> params,
+                                    @AuthenticationPrincipal SecurityUser user) {
         String itemType = (String) params.get("itemType");
         Long itemId = Long.valueOf(params.get("itemId").toString());
         Long warehouseId = Long.valueOf(params.get("warehouseId").toString());
@@ -75,7 +82,10 @@ public class InventoryController {
         BigDecimal quantity = new BigDecimal(params.get("quantity").toString());
         BigDecimal unitPrice = new BigDecimal(params.get("unitPrice").toString());
 
-        inventoryService.increaseStock(itemType, itemId, warehouseId, storageLocation, batchNo, quantity, unitPrice, null);
+        MovementContext context = new MovementContext(
+                Constants.MOVEMENT_TYPE_ADJUST, Constants.MOVEMENT_TYPE_ADJUST,
+                null, null, user != null ? user.getId() : null, "手动调整入库");
+        inventoryService.increaseStock(itemType, itemId, warehouseId, storageLocation, batchNo, quantity, unitPrice, null, context);
         return Result.success();
     }
 }
