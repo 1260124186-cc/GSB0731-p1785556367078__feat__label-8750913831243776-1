@@ -40,6 +40,11 @@ public class InventoryCheckDetail extends BaseEntity {
     private String batchNo;
 
     /**
+     * 库位
+     */
+    private String storageLocation;
+
+    /**
      * 账面数量
      */
     private BigDecimal bookQuantity;

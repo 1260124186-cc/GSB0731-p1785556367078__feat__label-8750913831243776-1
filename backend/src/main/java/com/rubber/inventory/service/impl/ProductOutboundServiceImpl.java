@@ -8,10 +8,12 @@ import com.rubber.inventory.common.PageResult;
 import com.rubber.inventory.common.ResultCode;
 import com.rubber.inventory.dto.ProductOutboundDTO;
 import com.rubber.inventory.dto.QueryDTO;
+import com.rubber.inventory.dto.StockDeductionDetail;
 import com.rubber.inventory.entity.*;
 import com.rubber.inventory.exception.BusinessException;
 import com.rubber.inventory.mapper.*;
 import com.rubber.inventory.security.SecurityUser;
+import com.rubber.inventory.service.BatchService;
 import com.rubber.inventory.service.InventoryService;
 import com.rubber.inventory.service.ProductOutboundService;
 import com.rubber.inventory.vo.ProductOutboundVO;
@@ -27,12 +29,10 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/**
- * 产品出库Service实现
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -41,7 +41,10 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
     private final ProductMapper productMapper;
     private final CustomerMapper customerMapper;
     private final WarehouseMapper warehouseMapper;
+    private final InventoryMapper inventoryMapper;
+    private final ProductOutboundDetailMapper outboundDetailMapper;
     private final InventoryService inventoryService;
+    private final BatchService batchService;
 
     @Override
     public PageResult<ProductOutboundVO> page(QueryDTO queryDTO) {
@@ -59,6 +62,12 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
         }
         if (queryDTO.getWarehouseId() != null) {
             wrapper.eq(ProductOutbound::getWarehouseId, queryDTO.getWarehouseId());
+        }
+        if (queryDTO.getItemId() != null) {
+            wrapper.eq(ProductOutbound::getProductId, queryDTO.getItemId());
+        }
+        if (queryDTO.getOperatorId() != null) {
+            wrapper.eq(ProductOutbound::getOperatorId, queryDTO.getOperatorId());
         }
         if (queryDTO.getStartDate() != null) {
             wrapper.ge(ProductOutbound::getOutboundDate, queryDTO.getStartDate());
@@ -91,143 +100,149 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void create(ProductOutboundDTO dto) {
-        // 校验产品
         Product product = productMapper.selectById(dto.getProductId());
-        if (product == null) {
-            throw new BusinessException("产品不存在");
-        }
-
-        // 校验客户
+        if (product == null) throw new BusinessException("产品不存在");
         Customer customer = customerMapper.selectById(dto.getCustomerId());
-        if (customer == null) {
-            throw new BusinessException("客户不存在");
-        }
-
-        // 校验仓库
+        if (customer == null) throw new BusinessException("客户不存在");
         Warehouse warehouse = warehouseMapper.selectById(dto.getWarehouseId());
-        if (warehouse == null) {
-            throw new BusinessException("仓库不存在");
-        }
+        if (warehouse == null) throw new BusinessException("仓库不存在");
 
-        // 单位转换：如果是吨，转换为公斤
-        BigDecimal quantityInKg = dto.getQuantity();
-        if ("吨".equals(dto.getUnit())) {
-            quantityInKg = dto.getQuantity().multiply(new BigDecimal("1000"));
-        }
+        BigDecimal quantityInKg = "吨".equals(dto.getUnit())
+                ? dto.getQuantity().multiply(new BigDecimal("1000"))
+                : dto.getQuantity();
 
-        // 检查库存是否足够 - 如果没有指定批次号，检查总库存
+        String specifiedBatch = StringUtils.hasText(dto.getBatchNo()) ? dto.getBatchNo() : null;
         BigDecimal availableStock = inventoryService.getAvailableStock(
-                Constants.ITEM_TYPE_PRODUCT,
-                dto.getProductId(),
-                dto.getWarehouseId(),
-                null  // 不限制批次号，检查该仓库该产品的总库存
-        );
+                Constants.ITEM_TYPE_PRODUCT, dto.getProductId(), dto.getWarehouseId(), specifiedBatch);
         if (availableStock.compareTo(quantityInKg) < 0) {
             String msg = availableStock.compareTo(BigDecimal.ZERO) == 0
-                    ? "该产品在此仓库无库存，请先进行产品入库操作"
-                    : "库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤";
+                    ? "该产品在此仓库无库存"
+                    : "库存不足，当前: " + availableStock + ", 需要: " + quantityInKg;
             throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH, msg);
         }
 
         ProductOutbound outbound = new ProductOutbound();
         BeanUtils.copyProperties(dto, outbound);
-
-        // 生成出库单号
         outbound.setOutboundNo(generateOutboundNo());
-
-        // 存储转换后的数量（公斤）
         outbound.setQuantity(quantityInKg);
         outbound.setUnit("公斤");
-
-        // 计算总金额（基于原始数量和单价）
-        BigDecimal totalAmount = dto.getQuantity().multiply(dto.getUnitPrice());
-        outbound.setTotalAmount(totalAmount);
-
-        // 设置操作人
+        outbound.setTotalAmount(dto.getQuantity().multiply(dto.getUnitPrice()));
+        if (!StringUtils.hasText(outbound.getBatchNo()) && specifiedBatch != null) {
+            outbound.setBatchNo(specifiedBatch);
+        }
         outbound.setOperatorId(getCurrentUserId());
-
         this.save(outbound);
 
-        // 扣减库存（使用转换后的公斤数）
-        inventoryService.decreaseStock(
-                Constants.ITEM_TYPE_PRODUCT,
-                dto.getProductId(),
-                dto.getWarehouseId(),
-                dto.getBatchNo(),
-                quantityInKg
+        List<StockDeductionDetail> deductionDetails = inventoryService.decreaseStockWithDetails(
+                Constants.ITEM_TYPE_PRODUCT, dto.getProductId(), dto.getWarehouseId(),
+                specifiedBatch, quantityInKg
         );
 
-        log.info("产品出库成功: 单号={}, 产品={}, 数量={} 公斤", outbound.getOutboundNo(), product.getProductName(), quantityInKg);
+        List<String> affectedBatches = new ArrayList<>();
+        String firstBatchNo = null;
+        for (StockDeductionDetail detail : deductionDetails) {
+            if (firstBatchNo == null) firstBatchNo = detail.getBatchNo();
+            outboundDetailMapper.insert(buildOutboundDetail(outbound, detail));
+
+            batchService.getOrCreateBatch(
+                    detail.getBatchNo(), Constants.ITEM_TYPE_PRODUCT, dto.getProductId(),
+                    dto.getWarehouseId(), detail.getStorageLocation(),
+                    "PRODUCT_OUTBOUND", outbound.getId(), outbound.getOutboundNo(),
+                    null, dto.getCustomerId(),
+                    null, "公斤", detail.getAvgCost(),
+                    null, null,
+                    getCurrentUserId(), dto.getRemark()
+            );
+
+            batchService.recordTransaction(
+                    detail.getBatchNo(), Constants.ITEM_TYPE_PRODUCT, dto.getProductId(),
+                    dto.getWarehouseId(), detail.getStorageLocation(),
+                    Constants.TXN_TYPE_PRODUCT_OUT, Constants.TXN_DIRECTION_OUT,
+                    detail.getDeductedQuantity(), detail.getBeforeQuantity(),
+                    dto.getUnitPrice(),
+                    "PRODUCT_OUTBOUND", outbound.getId(), outbound.getOutboundNo(),
+                    getCurrentUserId(), getCurrentUserName(),
+                    "产品出库：" + outbound.getOutboundNo()
+            );
+
+            affectedBatches.add(detail.getBatchNo());
+        }
+
+        if (!StringUtils.hasText(outbound.getBatchNo()) && firstBatchNo != null) {
+            outbound.setBatchNo(firstBatchNo);
+            this.updateById(outbound);
+        }
+
+        for (String batchNo : affectedBatches) {
+            batchService.syncBatchQuantity(batchNo);
+        }
+
+        log.info("产品出库成功: 单号={}, FIFO涉及{}个批次", outbound.getOutboundNo(), deductionDetails.size());
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void update(ProductOutboundDTO dto) {
         ProductOutbound oldOutbound = this.getById(dto.getId());
-        if (oldOutbound == null) {
-            throw new BusinessException(ResultCode.DATA_NOT_FOUND, "出库记录不存在");
-        }
+        if (oldOutbound == null) throw new BusinessException(ResultCode.DATA_NOT_FOUND, "出库记录不存在");
 
-        // 先恢复原有库存
-        inventoryService.increaseStock(
-                Constants.ITEM_TYPE_PRODUCT,
-                oldOutbound.getProductId(),
-                oldOutbound.getWarehouseId(),
-                oldOutbound.getStorageLocation(),
-                oldOutbound.getBatchNo(),
-                oldOutbound.getQuantity(),
-                oldOutbound.getUnitPrice(),
-                null
-        );
+        reverseOutbound(oldOutbound, "修改出库单冲正");
 
-        // 单位转换：如果是吨，转换为公斤
-        BigDecimal quantityInKg = dto.getQuantity();
-        if ("吨".equals(dto.getUnit())) {
-            quantityInKg = dto.getQuantity().multiply(new BigDecimal("1000"));
-        }
+        BigDecimal quantityInKg = "吨".equals(dto.getUnit())
+                ? dto.getQuantity().multiply(new BigDecimal("1000"))
+                : dto.getQuantity();
 
-        // 检查新的库存是否足够
+        String specifiedBatch = StringUtils.hasText(dto.getBatchNo()) ? dto.getBatchNo() : null;
         BigDecimal availableStock = inventoryService.getAvailableStock(
-                Constants.ITEM_TYPE_PRODUCT,
-                dto.getProductId(),
-                dto.getWarehouseId(),
-                dto.getBatchNo()
-        );
+                Constants.ITEM_TYPE_PRODUCT, dto.getProductId(), dto.getWarehouseId(), specifiedBatch);
         if (availableStock.compareTo(quantityInKg) < 0) {
-            // 回滚库存恢复
-            inventoryService.decreaseStock(
-                    Constants.ITEM_TYPE_PRODUCT,
-                    oldOutbound.getProductId(),
-                    oldOutbound.getWarehouseId(),
-                    oldOutbound.getBatchNo(),
-                    oldOutbound.getQuantity()
-            );
             throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH,
-                    "库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤");
+                    "库存不足，当前: " + availableStock + ", 需要: " + quantityInKg);
         }
 
-        // 更新出库记录
         ProductOutbound outbound = new ProductOutbound();
         BeanUtils.copyProperties(dto, outbound);
         outbound.setOutboundNo(oldOutbound.getOutboundNo());
-
-        // 存储转换后的数量（公斤）
         outbound.setQuantity(quantityInKg);
         outbound.setUnit("公斤");
-
-        BigDecimal totalAmount = dto.getQuantity().multiply(dto.getUnitPrice());
-        outbound.setTotalAmount(totalAmount);
-
+        outbound.setTotalAmount(dto.getQuantity().multiply(dto.getUnitPrice()));
+        if (!StringUtils.hasText(outbound.getBatchNo()) && specifiedBatch != null) {
+            outbound.setBatchNo(specifiedBatch);
+        }
         this.updateById(outbound);
 
-        // 扣减新的库存（使用转换后的公斤数）
-        inventoryService.decreaseStock(
-                Constants.ITEM_TYPE_PRODUCT,
-                dto.getProductId(),
-                dto.getWarehouseId(),
-                dto.getBatchNo(),
-                quantityInKg
+        List<StockDeductionDetail> deductionDetails = inventoryService.decreaseStockWithDetails(
+                Constants.ITEM_TYPE_PRODUCT, dto.getProductId(), dto.getWarehouseId(),
+                specifiedBatch, quantityInKg
         );
+
+        List<String> affectedBatches = new ArrayList<>();
+        String firstBatchNo = null;
+        for (StockDeductionDetail detail : deductionDetails) {
+            if (firstBatchNo == null) firstBatchNo = detail.getBatchNo();
+            outboundDetailMapper.insert(buildOutboundDetail(outbound, detail));
+
+            batchService.recordTransaction(
+                    detail.getBatchNo(), Constants.ITEM_TYPE_PRODUCT, dto.getProductId(),
+                    dto.getWarehouseId(), detail.getStorageLocation(),
+                    Constants.TXN_TYPE_PRODUCT_OUT, Constants.TXN_DIRECTION_OUT,
+                    detail.getDeductedQuantity(), detail.getBeforeQuantity(),
+                    dto.getUnitPrice(),
+                    "PRODUCT_OUTBOUND", outbound.getId(), outbound.getOutboundNo(),
+                    getCurrentUserId(), getCurrentUserName(),
+                    "产品出库修改：" + outbound.getOutboundNo()
+            );
+            affectedBatches.add(detail.getBatchNo());
+        }
+
+        if (firstBatchNo != null) {
+            outbound.setBatchNo(firstBatchNo);
+            this.updateById(outbound);
+        }
+
+        for (String batchNo : affectedBatches) {
+            batchService.syncBatchQuantity(batchNo);
+        }
 
         log.info("产品出库更新成功: 单号={}", outbound.getOutboundNo());
     }
@@ -236,37 +251,88 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         ProductOutbound outbound = this.getById(id);
-        if (outbound == null) {
-            throw new BusinessException(ResultCode.DATA_NOT_FOUND, "出库记录不存在");
-        }
+        if (outbound == null) throw new BusinessException(ResultCode.DATA_NOT_FOUND, "出库记录不存在");
 
-        // 恢复库存
-        inventoryService.increaseStock(
-                Constants.ITEM_TYPE_PRODUCT,
-                outbound.getProductId(),
-                outbound.getWarehouseId(),
-                outbound.getStorageLocation(),
-                outbound.getBatchNo(),
-                outbound.getQuantity(),
-                outbound.getUnitPrice(),
-                null
-        );
-
+        reverseOutbound(outbound, "删除出库单冲正");
         this.removeById(id);
 
+        inventoryService.triggerRealtimeAlertCheck(
+                Constants.ITEM_TYPE_PRODUCT, outbound.getProductId(),
+                outbound.getWarehouseId(), outbound.getBatchNo());
+
         log.info("产品出库删除成功: 单号={}", outbound.getOutboundNo());
+    }
+
+    /**
+     * 按拆批明细逐批回滚库存、冲正异动、同步批次数量
+     */
+    private void reverseOutbound(ProductOutbound outbound, String reason) {
+        List<ProductOutboundDetail> details = outboundDetailMapper.selectList(
+                new LambdaQueryWrapper<ProductOutboundDetail>()
+                        .eq(ProductOutboundDetail::getOutboundId, outbound.getId())
+                        .eq(ProductOutboundDetail::getDeleted, 0)
+        );
+
+        if (details == null || details.isEmpty()) {
+            log.warn("出库单{}无拆批明细，使用主表批次回滚", outbound.getOutboundNo());
+            inventoryService.increaseStock(
+                    Constants.ITEM_TYPE_PRODUCT, outbound.getProductId(),
+                    outbound.getWarehouseId(), outbound.getStorageLocation(),
+                    outbound.getBatchNo(), outbound.getQuantity(),
+                    outbound.getUnitPrice(), null
+            );
+            batchService.reverseTransactionsBySource(
+                    "PRODUCT_OUTBOUND", outbound.getId(),
+                    getCurrentUserId(), getCurrentUserName(), reason);
+            batchService.syncBatchQuantity(outbound.getBatchNo());
+            return;
+        }
+
+        List<String> affectedBatches = new ArrayList<>();
+        for (ProductOutboundDetail detail : details) {
+            inventoryService.increaseStock(
+                    Constants.ITEM_TYPE_PRODUCT, outbound.getProductId(),
+                    outbound.getWarehouseId(), detail.getStorageLocation(),
+                    detail.getBatchNo(), detail.getDeductedQuantity(),
+                    detail.getAvgCost(), null
+            );
+            affectedBatches.add(detail.getBatchNo());
+        }
+
+        batchService.reverseTransactionsBySource(
+                "PRODUCT_OUTBOUND", outbound.getId(),
+                getCurrentUserId(), getCurrentUserName(), reason);
+
+        for (String batchNo : affectedBatches) {
+            batchService.syncBatchQuantity(batchNo);
+        }
+
+        outboundDetailMapper.delete(new LambdaQueryWrapper<ProductOutboundDetail>()
+                .eq(ProductOutboundDetail::getOutboundId, outbound.getId()));
+    }
+
+    private ProductOutboundDetail buildOutboundDetail(ProductOutbound outbound, StockDeductionDetail d) {
+        ProductOutboundDetail detail = new ProductOutboundDetail();
+        detail.setOutboundId(outbound.getId());
+        detail.setOutboundNo(outbound.getOutboundNo());
+        detail.setInventoryId(d.getInventoryId());
+        detail.setBatchNo(d.getBatchNo());
+        detail.setStorageLocation(d.getStorageLocation());
+        detail.setBeforeQuantity(d.getBeforeQuantity());
+        detail.setDeductedQuantity(d.getDeductedQuantity());
+        detail.setAfterQuantity(d.getAfterQuantity());
+        detail.setAvgCost(d.getAvgCost());
+        return detail;
     }
 
     @Override
     public String generateOutboundNo() {
         String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         String prefix = Constants.OUTBOUND_NO_PREFIX + dateStr;
-
         long count = this.count(
                 new LambdaQueryWrapper<ProductOutbound>()
                         .likeRight(ProductOutbound::getOutboundNo, prefix)
         );
-
         return prefix + String.format("%04d", count + 1);
     }
 
@@ -274,23 +340,26 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
         ProductOutboundVO vo = new ProductOutboundVO();
         BeanUtils.copyProperties(outbound, vo);
 
-        // 获取产品名称
         Product product = productMapper.selectById(outbound.getProductId());
         if (product != null) {
             vo.setProductCode(product.getProductCode());
             vo.setProductName(product.getProductName());
         }
-
-        // 获取客户名称
         Customer customer = customerMapper.selectById(outbound.getCustomerId());
-        if (customer != null) {
-            vo.setCustomerName(customer.getCustomerName());
-        }
-
-        // 获取仓库名称
+        if (customer != null) vo.setCustomerName(customer.getCustomerName());
         Warehouse warehouse = warehouseMapper.selectById(outbound.getWarehouseId());
-        if (warehouse != null) {
-            vo.setWarehouseName(warehouse.getWarehouseName());
+        if (warehouse != null) vo.setWarehouseName(warehouse.getWarehouseName());
+
+        List<ProductOutboundDetail> details = outboundDetailMapper.selectList(
+                new LambdaQueryWrapper<ProductOutboundDetail>()
+                        .eq(ProductOutboundDetail::getOutboundId, outbound.getId())
+                        .eq(ProductOutboundDetail::getDeleted, 0)
+        );
+        if (details != null && !details.isEmpty()) {
+            vo.setBatchNo(details.stream()
+                    .map(ProductOutboundDetail::getBatchNo)
+                    .distinct()
+                    .collect(Collectors.joining(", ")));
         }
 
         return vo;
@@ -300,6 +369,14 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof SecurityUser) {
             return ((SecurityUser) authentication.getPrincipal()).getId();
+        }
+        return null;
+    }
+
+    private String getCurrentUserName() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof SecurityUser) {
+            return ((SecurityUser) authentication.getPrincipal()).getRealName();
         }
         return null;
     }

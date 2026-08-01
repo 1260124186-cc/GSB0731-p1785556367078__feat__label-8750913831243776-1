@@ -19,7 +19,7 @@
         <el-form-item class="search-btn-group">
           <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
           <el-button :icon="Refresh" @click="handleReset">重置</el-button>
-          <el-button type="success" :icon="Plus" class="btn-add" @click="handleAdjust">手动入库</el-button>
+          <el-button type="success" :icon="Plus" class="btn-add" @click="handleAdjust">手动调整</el-button>
         </el-form-item>
       </el-form>
     </div>
@@ -37,7 +37,11 @@
         <el-table-column prop="itemName" label="名称" min-width="140" />
         <el-table-column prop="warehouseName" label="仓库" width="110" />
         <el-table-column prop="storageLocation" label="库位" width="90" />
-        <el-table-column prop="batchNo" label="批次号" width="130" />
+        <el-table-column prop="batchNo" label="批次号" width="140">
+          <template #default="{ row }">
+            <el-link type="primary" @click="goToBatch(row)">{{ row.batchNo }}</el-link>
+          </template>
+        </el-table-column>
         <el-table-column prop="quantity" label="库存数量" width="130">
           <template #default="{ row }">{{ formatQuantity(row.quantity) }} {{ row.unit }}</template>
         </el-table-column>
@@ -68,9 +72,15 @@
       </div>
     </div>
 
-    <!-- 手动入库弹窗 -->
-    <el-dialog v-model="adjustDialogVisible" title="手动入库" width="500px" destroy-on-close @close="resetAdjustForm">
+    <!-- 手动调整弹窗 -->
+    <el-dialog v-model="adjustDialogVisible" :title="adjustForm.direction === 'OUT' ? '手动出库调整' : '手动入库调整'" width="500px" destroy-on-close @close="resetAdjustForm">
       <el-form ref="adjustFormRef" :model="adjustForm" :rules="adjustRules" label-width="100px">
+        <el-form-item label="调整方向" prop="direction">
+          <el-radio-group v-model="adjustForm.direction">
+            <el-radio-button label="IN">入库增加</el-radio-button>
+            <el-radio-button label="OUT">出库减少</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="物料类型" prop="itemType">
           <el-select v-model="adjustForm.itemType" placeholder="请选择" style="width: 100%" @change="handleItemTypeChange">
             <el-option label="原料" value="MATERIAL" />
@@ -96,8 +106,11 @@
         <el-form-item label="数量" prop="quantity">
           <el-input-number v-model="adjustForm.quantity" :min="0.01" :precision="2" style="width: 100%" />
         </el-form-item>
-        <el-form-item label="单价" prop="unitPrice">
+        <el-form-item v-if="adjustForm.direction === 'IN'" label="单价" prop="unitPrice">
           <el-input-number v-model="adjustForm.unitPrice" :min="0" :precision="2" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="adjustForm.remark" type="textarea" :rows="2" placeholder="调整原因" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -115,6 +128,9 @@ import { getMaterials } from '@/api/material'
 import { getProducts } from '@/api/product'
 import { formatDate, formatMoney, formatQuantity } from '@/utils'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
 
 const queryForm = reactive({ current: 1, size: 10, itemType: '', warehouseId: null, keyword: '' })
 const loading = ref(false)
@@ -133,16 +149,20 @@ const adjustForm = reactive({
   storageLocation: '',
   batchNo: '',
   quantity: 1,
-  unitPrice: 0
+  unitPrice: 0,
+  direction: 'IN',
+  remark: ''
 })
-const adjustRules = {
+const adjustRules = computed(() => ({
   itemType: [{ required: true, message: '请选择物料类型', trigger: 'change' }],
   itemId: [{ required: true, message: '请选择物料', trigger: 'change' }],
   warehouseId: [{ required: true, message: '请选择仓库', trigger: 'change' }],
   batchNo: [{ required: true, message: '请输入批次号', trigger: 'blur' }],
   quantity: [{ required: true, message: '请输入数量', trigger: 'blur' }],
-  unitPrice: [{ required: true, message: '请输入单价', trigger: 'blur' }]
-}
+  unitPrice: adjustForm.direction === 'IN'
+    ? [{ required: true, message: '请输入单价', trigger: 'blur' }]
+    : []
+}))
 const itemOptions = ref([])
 
 onMounted(() => { fetchData(); fetchWarehouses() })
@@ -166,7 +186,9 @@ const resetAdjustForm = () => {
     storageLocation: '',
     batchNo: '',
     quantity: 1,
-    unitPrice: 0
+    unitPrice: 0,
+    direction: 'IN',
+    remark: ''
   })
   adjustFormRef.value?.clearValidate()
 }
@@ -188,11 +210,17 @@ const handleAdjustSubmit = async () => {
   adjustLoading.value = true
   try {
     await adjustStock(adjustForm)
-    ElMessage.success('入库成功')
+    ElMessage.success(adjustForm.direction === 'OUT' ? '出库调整成功' : '入库调整成功')
     adjustDialogVisible.value = false
     fetchData()
   } finally {
     adjustLoading.value = false
+  }
+}
+
+const goToBatch = (row) => {
+  if (row.batchNo) {
+    router.push({ path: '/inventory/batch', query: { keyword: row.batchNo, itemType: row.itemType } })
   }
 }
 </script>

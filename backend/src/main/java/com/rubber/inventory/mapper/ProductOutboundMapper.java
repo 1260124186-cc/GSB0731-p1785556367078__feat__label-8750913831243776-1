@@ -25,12 +25,18 @@ public interface ProductOutboundMapper extends BaseMapper<ProductOutbound> {
             "<if test='startDate != null and startDate != \"\"'>AND o.outbound_date &gt;= #{startDate}</if> " +
             "<if test='endDate != null and endDate != \"\"'>AND o.outbound_date &lt;= #{endDate}</if> " +
             "<if test='customerId != null'>AND o.customer_id = #{customerId}</if> " +
+            "<if test='warehouseId != null'>AND o.warehouse_id = #{warehouseId}</if> " +
+            "<if test='productId != null'>AND o.product_id = #{productId}</if> " +
+            "<if test='operatorId != null'>AND o.operator_id = #{operatorId}</if> " +
             "GROUP BY o.product_id, o.customer_id " +
             "ORDER BY amount DESC" +
             "</script>")
     List<Map<String, Object>> getSalesReport(@Param("startDate") String startDate,
                                               @Param("endDate") String endDate,
-                                              @Param("customerId") Long customerId);
+                                              @Param("customerId") Long customerId,
+                                              @Param("warehouseId") Long warehouseId,
+                                              @Param("productId") Long productId,
+                                              @Param("operatorId") Long operatorId);
 
     @Select("<script>" +
             "SELECT p.product_name as itemName, " +
@@ -46,22 +52,50 @@ public interface ProductOutboundMapper extends BaseMapper<ProductOutbound> {
             "WHERE o.deleted = 0 " +
             "<if test='startDate != null and startDate != \"\"'>AND o.outbound_date &gt;= #{startDate}</if> " +
             "<if test='endDate != null and endDate != \"\"'>AND o.outbound_date &lt;= #{endDate}</if> " +
+            "<if test='warehouseId != null'>AND o.warehouse_id = #{warehouseId}</if> " +
+            "<if test='productId != null'>AND o.product_id = #{productId}</if> " +
+            "<if test='operatorId != null'>AND o.operator_id = #{operatorId}</if> " +
             "GROUP BY o.product_id " +
             "ORDER BY profit DESC" +
             "</script>")
     List<Map<String, Object>> getProfitReport(@Param("startDate") String startDate,
-                                               @Param("endDate") String endDate);
+                                               @Param("endDate") String endDate,
+                                               @Param("warehouseId") Long warehouseId,
+                                               @Param("productId") Long productId,
+                                               @Param("operatorId") Long operatorId);
 
-    @Select("SELECT DATE_FORMAT(outbound_date, '%m-%d') as date, COALESCE(SUM(total_amount), 0) as amount " +
+    @Select("<script>" +
+            "SELECT DATE_FORMAT(outbound_date, '%m-%d') as date, COALESCE(SUM(total_amount), 0) as amount " +
             "FROM biz_product_outbound " +
-            "WHERE deleted = 0 AND outbound_date >= #{startDate} AND outbound_date <= #{endDate} " +
-            "GROUP BY outbound_date ORDER BY outbound_date")
-    List<Map<String, Object>> getDailySalesAmount(@Param("startDate") String startDate, @Param("endDate") String endDate);
+            "WHERE deleted = 0 " +
+            "<if test='startDate != null and startDate != \"\"'>AND outbound_date &gt;= #{startDate}</if> " +
+            "<if test='endDate != null and endDate != \"\"'>AND outbound_date &lt;= #{endDate}</if> " +
+            "<if test='warehouseId != null'>AND warehouse_id = #{warehouseId}</if> " +
+            "<if test='productId != null'>AND product_id = #{productId}</if> " +
+            "<if test='operatorId != null'>AND operator_id = #{operatorId}</if> " +
+            "GROUP BY outbound_date ORDER BY outbound_date" +
+            "</script>")
+    List<Map<String, Object>> getDailySalesAmount(@Param("startDate") String startDate,
+                                                   @Param("endDate") String endDate,
+                                                   @Param("warehouseId") Long warehouseId,
+                                                   @Param("productId") Long productId,
+                                                   @Param("operatorId") Long operatorId);
 
-    @Select("SELECT DATE_FORMAT(outbound_date, '%m-%d') as date, " +
+    @Select("<script>" +
+            "SELECT DATE_FORMAT(outbound_date, '%m-%d') as date, " +
             "COALESCE(SUM(total_amount) - SUM(quantity * COALESCE((SELECT avg_cost FROM biz_inventory WHERE item_id = product_id AND item_type = 'PRODUCT' LIMIT 1), 0)), 0) as amount " +
             "FROM biz_product_outbound " +
-            "WHERE deleted = 0 AND outbound_date >= #{startDate} AND outbound_date <= #{endDate} " +
-            "GROUP BY outbound_date ORDER BY outbound_date")
-    List<Map<String, Object>> getDailyProfitAmount(@Param("startDate") String startDate, @Param("endDate") String endDate);
+            "WHERE deleted = 0 " +
+            "<if test='startDate != null and startDate != \"\"'>AND outbound_date &gt;= #{startDate}</if> " +
+            "<if test='endDate != null and endDate != \"\"'>AND outbound_date &lt;= #{endDate}</if> " +
+            "<if test='warehouseId != null'>AND warehouse_id = #{warehouseId}</if> " +
+            "<if test='productId != null'>AND product_id = #{productId}</if> " +
+            "<if test='operatorId != null'>AND operator_id = #{operatorId}</if> " +
+            "GROUP BY outbound_date ORDER BY outbound_date" +
+            "</script>")
+    List<Map<String, Object>> getDailyProfitAmount(@Param("startDate") String startDate,
+                                                    @Param("endDate") String endDate,
+                                                    @Param("warehouseId") Long warehouseId,
+                                                    @Param("productId") Long productId,
+                                                    @Param("operatorId") Long operatorId);
 }
