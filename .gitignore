@@ -1,0 +1,43 @@
+# ===== 通用 =====
+.DS_Store
+*.log
+*.tmp
+*.temp
+.env
+.env.local
+.env.*.local
+
+# ===== IDE =====
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.project
+.classpath
+.settings/
+
+# ===== Java/Maven (backend-admin) =====
+backend-admin/target/
+backend-admin/*.jar
+backend-admin/*.war
+backend-admin/logs/
+backend-admin/.mvn/
+backend-admin/mvnw
+backend-admin/mvnw.cmd
+
+# ===== Node.js/Vue (frontend-admin) =====
+frontend-admin/node_modules/
+frontend-admin/dist/
+frontend-admin/.npm/
+frontend-admin/.pnpm-store/
+frontend-admin/src/auto-imports.d.ts
+frontend-admin/src/components.d.ts
+
+# ===== Docker =====
+docker-compose.override.yml
+
+# ===== 其他 =====
+*.bak
+*.swp
+*~
