@@ -63,8 +63,9 @@
         <el-table-column prop="entryDate" label="入库日期" width="110">
           <template #default="{ row }">{{ formatDate(row.entryDate) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" width="340" fixed="right">
           <template #default="{ row }">
+            <el-button class="table-btn table-btn-primary" @click="handleTrace(row)">追踪</el-button>
             <el-button class="table-btn table-btn-warning" @click="handleEdit(row)">编辑</el-button>
             <el-button class="table-btn table-btn-info" @click="handleView(row)">详情</el-button>
             <el-button class="table-btn table-btn-primary" @click="handlePrint(row)">打印</el-button>
@@ -216,6 +217,9 @@ import { getAllMaterials, getAllSuppliers } from '@/api/material'
 import { getAllWarehouses } from '@/api/inventory'
 import { formatDate, formatMoney, formatQuantity, downloadBlob } from '@/utils'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
 
 // 查询表单
 const queryForm = reactive({
@@ -422,5 +426,12 @@ const handlePrint = async (row) => {
   } catch (error) {
     ElMessage.error('打印失败')
   }
+}
+
+const handleTrace = (row) => {
+  router.push({
+    path: '/inventory/batch',
+    query: { batchNo: row.batchNo, itemType: 'MATERIAL', itemId: row.materialId, itemName: row.materialName }
+  })
 }
 </script>

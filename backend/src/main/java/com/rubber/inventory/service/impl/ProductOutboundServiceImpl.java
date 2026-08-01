@@ -8,6 +8,7 @@ import com.rubber.inventory.common.PageResult;
 import com.rubber.inventory.common.ResultCode;
 import com.rubber.inventory.dto.ProductOutboundDTO;
 import com.rubber.inventory.dto.QueryDTO;
+import com.rubber.inventory.dto.StockChangeContext;
 import com.rubber.inventory.entity.*;
 import com.rubber.inventory.exception.BusinessException;
 import com.rubber.inventory.mapper.*;
@@ -144,17 +145,20 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
         outbound.setTotalAmount(totalAmount);
 
         // 设置操作人
-        outbound.setOperatorId(getCurrentUserId());
+        Long operatorId = getCurrentUserId();
+        outbound.setOperatorId(operatorId);
 
         this.save(outbound);
 
-        // 扣减库存（使用转换后的公斤数）
+        // 扣减库存（使用转换后的公斤数，带业务上下文记录异动流水与批次档案）
         inventoryService.decreaseStock(
                 Constants.ITEM_TYPE_PRODUCT,
                 dto.getProductId(),
                 dto.getWarehouseId(),
                 dto.getBatchNo(),
-                quantityInKg
+                quantityInKg,
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_OUTBOUND, "PRODUCT_OUTBOUND",
+                        outbound.getId(), outbound.getOutboundNo(), operatorId, dto.getRemark())
         );
 
         log.info("产品出库成功: 单号={}, 产品={}, 数量={} 公斤", outbound.getOutboundNo(), product.getProductName(), quantityInKg);
@@ -169,6 +173,7 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
         }
 
         // 先恢复原有库存
+        Long operatorId = getCurrentUserId();
         inventoryService.increaseStock(
                 Constants.ITEM_TYPE_PRODUCT,
                 oldOutbound.getProductId(),
@@ -177,7 +182,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 oldOutbound.getBatchNo(),
                 oldOutbound.getQuantity(),
                 oldOutbound.getUnitPrice(),
-                null
+                null,
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_OUTBOUND, "PRODUCT_OUTBOUND",
+                        oldOutbound.getId(), oldOutbound.getOutboundNo(), operatorId, "修改出库单回滚")
         );
 
         // 单位转换：如果是吨，转换为公斤
@@ -200,7 +207,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                     oldOutbound.getProductId(),
                     oldOutbound.getWarehouseId(),
                     oldOutbound.getBatchNo(),
-                    oldOutbound.getQuantity()
+                    oldOutbound.getQuantity(),
+                    StockChangeContext.of(Constants.MOVEMENT_BIZ_OUTBOUND, "PRODUCT_OUTBOUND",
+                            oldOutbound.getId(), oldOutbound.getOutboundNo(), operatorId, "修改出库单反回滚")
             );
             throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH,
                     "库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤");
@@ -217,6 +226,7 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
 
         BigDecimal totalAmount = dto.getQuantity().multiply(dto.getUnitPrice());
         outbound.setTotalAmount(totalAmount);
+        outbound.setOperatorId(operatorId);
 
         this.updateById(outbound);
 
@@ -226,7 +236,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 dto.getProductId(),
                 dto.getWarehouseId(),
                 dto.getBatchNo(),
-                quantityInKg
+                quantityInKg,
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_OUTBOUND, "PRODUCT_OUTBOUND",
+                        outbound.getId(), outbound.getOutboundNo(), operatorId, dto.getRemark())
         );
 
         log.info("产品出库更新成功: 单号={}", outbound.getOutboundNo());
@@ -249,7 +261,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 outbound.getBatchNo(),
                 outbound.getQuantity(),
                 outbound.getUnitPrice(),
-                null
+                null,
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_OUTBOUND, "PRODUCT_OUTBOUND",
+                        outbound.getId(), outbound.getOutboundNo(), getCurrentUserId(), "删除出库单反冲")
         );
 
         this.removeById(id);

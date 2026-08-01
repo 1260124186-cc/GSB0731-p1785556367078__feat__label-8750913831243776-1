@@ -64,6 +64,10 @@ export function getProfitReport(params) {
   return request.get('/reports/profit', { params })
 }
 
+export function getMovementReport(params) {
+  return request.get('/reports/movement', { params })
+}
+
 // 数据备份
 export function getBackups() {
   return request.get('/backup')

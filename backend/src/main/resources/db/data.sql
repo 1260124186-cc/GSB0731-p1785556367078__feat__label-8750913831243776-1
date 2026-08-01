@@ -92,4 +92,75 @@ INSERT INTO sys_config (config_key, config_value, config_name, config_type, rema
 ('system.name', '橡胶出入库管理系统', '系统名称', 'system', '系统显示名称'),
 ('inventory.low_stock_alert', '1', '库存不足预警', 'inventory', '是否开启库存不足预警'),
 ('inventory.expiry_alert_days', '30', '过期预警天数', 'inventory', '提前多少天预警即将过期'),
-('entry.auto_generate_batch', '1', '自动生成批次号', 'entry', '入库时是否自动生成批次号');
+('entry.auto_generate_batch', '1', '自动生成批次号', 'entry', '入库时是否自动生成批次号'),
+('inventory.alert_realtime', '1', '实时预警', 'inventory', '库存变动时是否实时触发预警'),
+('inventory.abnormal_ratio', '0.5', '异常异动比例阈值', 'inventory', '单次异动超过当前库存该比例判定为异常波动'),
+('inventory.duplicate_window_minutes', '5', '重复操作判定窗口(分钟)', 'inventory', '相同物料/数量/业务类型在该窗口内重复出现判定为重复操作');
+
+-- 批次档案初始化（基于现有库存与入库记录）
+INSERT INTO biz_batch (batch_no, item_type, item_id, item_code, item_name, specification, supplier_id, supplier_name, warehouse_id, storage_location, production_date, expiry_date, shelf_life_days, batch_status, total_in_quantity, total_out_quantity, current_quantity, avg_cost, source_entry_id, source_entry_no, first_in_time, last_movement_time, remark)
+SELECT
+    i.batch_no,
+    i.item_type,
+    i.item_id,
+    CASE WHEN i.item_type = 'MATERIAL' THEN m.material_code ELSE p.product_code END AS item_code,
+    CASE WHEN i.item_type = 'MATERIAL' THEN m.material_name ELSE p.product_name END AS item_name,
+    CASE WHEN i.item_type = 'MATERIAL' THEN m.spec ELSE p.spec END AS specification,
+    CASE WHEN i.item_type = 'MATERIAL' THEN e.supplier_id ELSE NULL END AS supplier_id,
+    CASE WHEN i.item_type = 'MATERIAL' THEN s.supplier_name ELSE NULL END AS supplier_name,
+    i.warehouse_id,
+    i.storage_location,
+    i.production_date,
+    i.expiry_date,
+    CASE WHEN i.item_type = 'MATERIAL' THEN m.shelf_life_days ELSE NULL END AS shelf_life_days,
+    'NORMAL' AS batch_status,
+    i.quantity AS total_in_quantity,
+    0 AS total_out_quantity,
+    i.quantity AS current_quantity,
+    i.avg_cost,
+    e.id AS source_entry_id,
+    e.entry_no AS source_entry_no,
+    i.create_time AS first_in_time,
+    i.update_time AS last_movement_time,
+    '系统初始化批次' AS remark
+FROM biz_inventory i
+LEFT JOIN biz_material m ON i.item_type = 'MATERIAL' AND i.item_id = m.id
+LEFT JOIN biz_product p ON i.item_type = 'PRODUCT' AND i.item_id = p.id
+LEFT JOIN biz_material_entry e ON e.batch_no = i.batch_no AND e.material_id = i.item_id AND e.deleted = 0
+LEFT JOIN biz_supplier s ON e.supplier_id = s.id
+WHERE i.deleted = 0 AND i.quantity > 0
+ON DUPLICATE KEY UPDATE biz_batch.current_quantity = VALUES(current_quantity);
+
+-- 库存异动流水初始化（基于已有入库记录）
+INSERT INTO biz_inventory_movement (movement_no, item_type, item_id, item_code, item_name, specification, warehouse_id, warehouse_name, storage_location, batch_no, biz_type, change_type, direction, quantity, before_quantity, after_quantity, unit_price, total_amount, related_bill_type, related_bill_id, related_bill_no, operator_id, operator_name, occurrence_time, remark)
+SELECT
+    CONCAT('YD', DATE_FORMAT(e.entry_date, '%Y%m%d'), LPAD(e.id, 4, '0')) AS movement_no,
+    'MATERIAL' AS item_type,
+    e.material_id AS item_id,
+    m.material_code AS item_code,
+    m.material_name AS item_name,
+    m.spec AS specification,
+    e.warehouse_id,
+    w.warehouse_name,
+    e.storage_location,
+    e.batch_no,
+    'INBOUND' AS biz_type,
+    'NORMAL' AS change_type,
+    'IN' AS direction,
+    e.quantity,
+    0 AS before_quantity,
+    e.quantity AS after_quantity,
+    e.unit_price,
+    e.total_amount,
+    'MATERIAL_ENTRY' AS related_bill_type,
+    e.id AS related_bill_id,
+    e.entry_no AS related_bill_no,
+    e.operator_id,
+    u.real_name AS operator_name,
+    e.entry_date AS occurrence_time,
+    '初始化入库异动' AS remark
+FROM biz_material_entry e
+LEFT JOIN biz_material m ON e.material_id = m.id
+LEFT JOIN biz_warehouse w ON e.warehouse_id = w.id
+LEFT JOIN sys_user u ON e.operator_id = u.id
+WHERE e.deleted = 0;
