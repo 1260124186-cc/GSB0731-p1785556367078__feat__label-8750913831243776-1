@@ -339,11 +339,23 @@ erDiagram
 
 | 方法 | 路径 | 描述 | 权限 |
 |:-----|:-----|:-----|:-----|
-| GET | `/api/inventory-alerts` | 查询预警规则 | 需登录 |
-| GET | `/api/inventory-alerts/triggered` | 查询触发的预警 | 需登录 |
-| POST | `/api/inventory-alerts` | 新增预警规则 | ADMIN |
-| PUT | `/api/inventory-alerts/{id}` | 修改预警规则 | ADMIN |
-| DELETE | `/api/inventory-alerts/{id}` | 删除预警规则 | ADMIN |
+| GET | `/api/inventory-alerts` | 分页查询预警(支持类型/级别/处理状态筛选) | 需登录 |
+| GET | `/api/inventory-alerts/{id}/records` | 查询预警处理记录 | 需登录 |
+| PUT | `/api/inventory-alerts/{id}/handle` | 处理预警(状态流转+留痕) | ADMIN/WAREHOUSE |
+
+预警状态值域：`PENDING`(待处理)/`PROCESSING`(处理中)/`RESOLVED`(已处理)/`IGNORED`(已忽略)，与 `is_handled` 双写同步。预警来源：`SCHEDULED`(定时)/`REALTIME`(实时)/`MANUAL`(手工)；级别：`INFO`/`WARNING`/`CRITICAL`。
+
+### 3.7.1 库存异动流水 (InventoryMovementController)
+
+| 方法 | 路径 | 描述 | 权限 |
+|:-----|:-----|:-----|:-----|
+| GET | `/api/inventory-movements` | 分页查询异动流水 | 需登录 |
+| GET | `/api/inventory-movements/batch-trace` | 批次追踪(链路+当前分布) | 需登录 |
+| GET | `/api/inventory-movements/analyze` | 库存异动分析(list+summary+chartData) | 需登录 |
+| GET | `/api/inventory-movements/export/excel` | 导出异动 Excel | 需登录 |
+| GET | `/api/inventory-movements/export/pdf` | 导出异动 PDF | 需登录 |
+
+异动类型：`ENTRY`(入库)/`OUTBOUND`(出库)/`ADJUST`(人工调整)/`CHECK_DIFF`(盘点差异)；方向：`IN`/`OUT`；异常标记：`NORMAL`/`ABNORMAL_FLUCTUATION`(异常波动)/`DUPLICATE_OP`(重复操作)。批次状态：`NORMAL`/`NEAR_EXPIRY`/`EXPIRED`/`DEPLETED`。
 
 ### 3.8 基础数据 (BaseDataController)
 

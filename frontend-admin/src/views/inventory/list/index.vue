@@ -13,8 +13,33 @@
             <el-option v-for="item in warehouses" :key="item.id" :label="item.warehouseName" :value="item.id" />
           </el-select>
         </el-form-item>
+        <el-form-item label="规格">
+          <el-input v-model="queryForm.spec" placeholder="规格" clearable style="width: 140px" @keyup.enter="handleSearch" />
+        </el-form-item>
+        <el-form-item label="供应商">
+          <el-select v-model="queryForm.supplierId" placeholder="全部" clearable filterable style="width: 160px">
+            <el-option v-for="item in suppliers" :key="item.id" :label="item.supplierName" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="入库时间">
+          <el-date-picker v-model="dateRange" type="daterange" range-separator="至" start-placeholder="开始" end-placeholder="结束" value-format="YYYY-MM-DD" style="width: 240px" />
+        </el-form-item>
+        <el-form-item label="有效状态">
+          <el-select v-model="queryForm.batchStatus" placeholder="全部" clearable style="width: 120px">
+            <el-option label="正常" value="NORMAL" />
+            <el-option label="临期" value="NEAR_EXPIRY" />
+            <el-option label="已过期" value="EXPIRED" />
+            <el-option label="已耗尽" value="DEPLETED" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="关键字">
           <el-input v-model="queryForm.keyword" placeholder="批次号" clearable style="width: 160px" @keyup.enter="handleSearch" />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="statusFilter" placeholder="全部" clearable style="width: 140px" @change="handleStatusFilterChange">
+            <el-option label="存在预警" value="alert" />
+            <el-option label="存在异常异动" value="anomaly" />
+          </el-select>
         </el-form-item>
         <el-form-item class="search-btn-group">
           <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
@@ -60,6 +85,18 @@
               {{ row.daysToExpiry }} 天
             </el-tag>
             <span v-else>--</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="130">
+          <template #default="{ row }">
+            <el-tag v-if="row.hasAlert" type="danger" size="small" style="margin-right: 4px">预警</el-tag>
+            <el-tag v-if="row.hasAnomaly" type="warning" size="small">异常</el-tag>
+            <span v-if="!row.hasAlert && !row.hasAnomaly">正常</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="100" fixed="right">
+          <template #default="{ row }">
+            <el-button class="table-btn table-btn-primary" @click="handleTrace(row)">批次追踪</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -113,14 +150,25 @@ import { Search, Refresh, Plus } from '@element-plus/icons-vue'
 import { getInventory, getAllWarehouses, adjustStock } from '@/api/inventory'
 import { getMaterials } from '@/api/material'
 import { getProducts } from '@/api/product'
+import { getAllSuppliers } from '@/api/material'
 import { formatDate, formatMoney, formatQuantity } from '@/utils'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
 
-const queryForm = reactive({ current: 1, size: 10, itemType: '', warehouseId: null, keyword: '' })
+const router = useRouter()
+
+const handleTrace = (row) => {
+  router.push({ path: '/inventory/trace', query: { itemType: row.itemType, keyword: row.batchNo } })
+}
+
+const queryForm = reactive({ current: 1, size: 10, itemType: '', warehouseId: null, keyword: '', hasAlert: null, hasAnomaly: null, spec: '', supplierId: null, batchStatus: '', startDate: '', endDate: '' })
+const dateRange = ref([])
+const statusFilter = ref('')
 const loading = ref(false)
 const tableData = ref([])
 const total = ref(0)
 const warehouses = ref([])
+const suppliers = ref([])
 
 // 手动入库相关
 const adjustDialogVisible = ref(false)
@@ -145,12 +193,32 @@ const adjustRules = {
 }
 const itemOptions = ref([])
 
-onMounted(() => { fetchData(); fetchWarehouses() })
+onMounted(() => { fetchData(); fetchWarehouses(); fetchSuppliers() })
 
-const fetchData = async () => { loading.value = true; try { const res = await getInventory(queryForm); tableData.value = res.records; total.value = res.total } finally { loading.value = false } }
+const fetchData = async () => {
+  loading.value = true
+  try {
+    if (dateRange.value?.length === 2) {
+      queryForm.startDate = dateRange.value[0]
+      queryForm.endDate = dateRange.value[1]
+    } else {
+      queryForm.startDate = ''
+      queryForm.endDate = ''
+    }
+    const res = await getInventory(queryForm)
+    tableData.value = res.records
+    total.value = res.total
+  } finally { loading.value = false }
+}
 const fetchWarehouses = async () => { warehouses.value = await getAllWarehouses() || [] }
+const fetchSuppliers = async () => { suppliers.value = await getAllSuppliers() || [] }
 const handleSearch = () => { queryForm.current = 1; fetchData() }
-const handleReset = () => { queryForm.itemType = ''; queryForm.warehouseId = null; queryForm.keyword = ''; handleSearch() }
+const handleReset = () => { Object.assign(queryForm, { itemType: '', warehouseId: null, keyword: '', hasAlert: null, hasAnomaly: null, spec: '', supplierId: null, batchStatus: '', startDate: '', endDate: '' }); dateRange.value = []; statusFilter.value = ''; handleSearch() }
+const handleStatusFilterChange = (val) => {
+  queryForm.hasAlert = val === 'alert' ? true : null
+  queryForm.hasAnomaly = val === 'anomaly' ? true : null
+  handleSearch()
+}
 
 const handleAdjust = () => {
   resetAdjustForm()

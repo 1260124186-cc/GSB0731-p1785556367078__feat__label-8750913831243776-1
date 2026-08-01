@@ -1,5 +1,6 @@
 package com.rubber.inventory.service;
 
+import com.rubber.inventory.vo.InventoryMovementVO;
 import com.rubber.inventory.vo.MaterialEntryVO;
 import com.rubber.inventory.vo.ProductOutboundVO;
 import jakarta.servlet.http.HttpServletResponse;
@@ -40,4 +41,14 @@ public interface ExportService {
      * 导出单个出库单到PDF
      */
     void exportProductOutboundToPdf(ProductOutboundVO outbound, HttpServletResponse response);
+
+    /**
+     * 导出库存异动流水到Excel
+     */
+    void exportInventoryMovementsToExcel(List<InventoryMovementVO> movements, HttpServletResponse response);
+
+    /**
+     * 导出库存异动流水到PDF
+     */
+    void exportInventoryMovementsToPdf(List<InventoryMovementVO> movements, HttpServletResponse response);
 }

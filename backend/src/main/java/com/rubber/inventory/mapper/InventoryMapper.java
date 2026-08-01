@@ -58,6 +58,22 @@ public interface InventoryMapper extends BaseMapper<Inventory> {
     BigDecimal selectTotalQuantity(@Param("itemType") String itemType, @Param("itemId") Long itemId);
 
     /**
+     * 查询指定仓库内某物料的库存合计
+     */
+    @Select("SELECT COALESCE(SUM(quantity), 0) FROM biz_inventory " +
+            "WHERE item_type = #{itemType} AND item_id = #{itemId} AND warehouse_id = #{warehouseId} AND deleted = 0")
+    BigDecimal selectTotalQuantityByWarehouse(@Param("itemType") String itemType,
+                                              @Param("itemId") Long itemId,
+                                              @Param("warehouseId") Long warehouseId);
+
+    /**
+     * 查询某物料有库存的仓库ID列表
+     */
+    @Select("SELECT DISTINCT warehouse_id FROM biz_inventory " +
+            "WHERE item_type = #{itemType} AND item_id = #{itemId} AND deleted = 0")
+    List<Long> selectWarehouseIdsByItem(@Param("itemType") String itemType, @Param("itemId") Long itemId);
+
+    /**
      * 库存周转分析
      */
     @Select("SELECT " +

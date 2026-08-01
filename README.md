@@ -21,6 +21,12 @@ docker compose down
 - 前端管理后台: http://localhost:8081
 - 后端 API: http://localhost:8080/api
 
+> **升级已部署环境（已有 MySQL 数据卷）**：库存预警增强、批次追踪、库存异动分析、预警处理记录相关的新表与字段仅在全新初始化的库中通过 `schema.sql` 自动创建。若数据库已存在，请手动执行幂等迁移脚本（新增 `biz_inventory_movement`、`biz_inventory_alert_record` 表，为 `biz_inventory_alert` 补充来源/级别/阈值/处理状态等字段，并回填历史出入库流水）：
+>
+> ```bash
+> docker exec -i rubber-mysql mysql -uroot -proot rubber_inventory < backend/src/main/resources/db/migration_v2.sql
+> ```
+
 ## Services
 
 | 服务 | 端口 | 说明 |
@@ -365,7 +371,8 @@ docker compose down
 - `/api/product-outbounds/*` - 产品出库 (含导出/打印)
 - `/api/inventory/*` - 库存管理
 - `/api/inventory-checks/*` - 库存盘点
-- `/api/inventory-alerts/*` - 库存预警
+- `/api/inventory-alerts/*` - 库存预警 (含处理流转/处理记录)
+- `/api/inventory-movements/*` - 库存异动流水 (含批次追踪/异动分析/导出)
 - `/api/backup/*` - 数据备份恢复
 - `/api/logs/*` - 操作日志
 - `/api/report/*` - 报表统计
