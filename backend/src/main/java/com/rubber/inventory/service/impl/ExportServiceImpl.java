@@ -14,6 +14,7 @@ import com.itextpdf.layout.element.Table;
 import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
 import com.rubber.inventory.service.ExportService;
+import com.rubber.inventory.vo.BatchTransactionVO;
 import com.rubber.inventory.vo.MaterialEntryVO;
 import com.rubber.inventory.vo.ProductOutboundVO;
 import jakarta.servlet.http.HttpServletResponse;
@@ -52,7 +53,7 @@ public class ExportServiceImpl implements ExportService {
             CellStyle moneyStyle = createMoneyStyle(workbook);
 
             // 表头
-            String[] headers = {"入库单号", "原料名称", "批次号", "数量", "单位", "单价(元)", "总金额(元)", 
+            String[] headers = {"入库单号", "原料名称", "批次号", "数量", "单位", "单价(元)", "总金额(元)",
                     "供应商", "来源地", "仓库", "库位", "入库日期", "检验结果", "检验员", "备注"};
             Row headerRow = sheet.createRow(0);
             for (int i = 0; i < headers.length; i++) {
@@ -104,7 +105,7 @@ public class ExportServiceImpl implements ExportService {
             Document document = new Document(pdf);
 
             PdfFont font = createChineseFont();
-            
+
             // 标题
             Paragraph title = new Paragraph("原料入库记录")
                     .setFont(font)
@@ -340,6 +341,82 @@ public class ExportServiceImpl implements ExportService {
             log.error("导出PDF失败", e);
             throw new RuntimeException("导出PDF失败", e);
         }
+    }
+
+    @Override
+    public void exportTransactionsToExcel(List<BatchTransactionVO> transactions, HttpServletResponse response) {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("库存异动记录");
+
+            CellStyle headerStyle = createHeaderStyle(workbook);
+            CellStyle dataStyle = createDataStyle(workbook);
+
+            String[] headers = {"异动时间", "批次号", "物料类型", "物料名称", "仓库",
+                    "异动类型", "方向", "数量", "变动前", "变动后",
+                    "来源单号", "操作人", "是否异常", "异常类型", "备注"};
+            Row headerRow = sheet.createRow(0);
+            for (int i = 0; i < headers.length; i++) {
+                org.apache.poi.ss.usermodel.Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, 4000);
+            }
+
+            int rowNum = 1;
+            for (BatchTransactionVO txn : transactions) {
+                Row row = sheet.createRow(rowNum++);
+                createCell(row, 0, formatDateTime(txn.getTransactionTime()), dataStyle);
+                createCell(row, 1, txn.getBatchNo(), dataStyle);
+                createCell(row, 2, "MATERIAL".equals(txn.getItemType()) ? "原料" : "产品", dataStyle);
+                createCell(row, 3, txn.getItemName(), dataStyle);
+                createCell(row, 4, txn.getWarehouseName(), dataStyle);
+                createCell(row, 5, getTxnTypeName(txn.getTransactionType()), dataStyle);
+                createCell(row, 6, "IN".equals(txn.getDirection()) ? "入库" : "出库", dataStyle);
+                createCell(row, 7, formatDecimal(txn.getQuantity()), dataStyle);
+                createCell(row, 8, formatDecimal(txn.getBeforeQuantity()), dataStyle);
+                createCell(row, 9, formatDecimal(txn.getAfterQuantity()), dataStyle);
+                createCell(row, 10, txn.getSourceNo(), dataStyle);
+                createCell(row, 11, txn.getOperatorName(), dataStyle);
+                createCell(row, 12, txn.getIsAbnormal() != null && txn.getIsAbnormal() == 1 ? "异常" : "正常", dataStyle);
+                createCell(row, 13, getAbnormalTypeName(txn.getAbnormalType()), dataStyle);
+                createCell(row, 14, txn.getRemark(), dataStyle);
+            }
+
+            String filename = "库存异动记录_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + ".xlsx";
+            setExcelResponse(response, filename);
+            workbook.write(response.getOutputStream());
+        } catch (IOException e) {
+            log.error("导出异动Excel失败", e);
+            throw new RuntimeException("导出Excel失败", e);
+        }
+    }
+
+    private String getTxnTypeName(String type) {
+        if (type == null) return "";
+        switch (type) {
+            case "MATERIAL_IN": return "原料入库";
+            case "PRODUCT_OUT": return "产品出库";
+            case "INVENTORY_ADJUST_IN": return "调整入库";
+            case "INVENTORY_ADJUST_OUT": return "调整出库";
+            case "INVENTORY_CHECK": return "盘点调整";
+            case "BATCH_TRANSFER": return "批次调拨";
+            default: return type;
+        }
+    }
+
+    private String getAbnormalTypeName(String type) {
+        if (type == null) return "";
+        switch (type) {
+            case "REPEAT_OPERATION": return "重复操作";
+            case "LARGE_FLUCTUATION": return "大幅波动";
+            case "NEGATIVE_STOCK": return "负库存";
+            case "UNUSUAL_TIME": return "非工作时间";
+            default: return type;
+        }
+    }
+
+    private String formatDateTime(LocalDateTime dateTime) {
+        return dateTime != null ? dateTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : "";
     }
 
     // ============== 工具方法 ==============

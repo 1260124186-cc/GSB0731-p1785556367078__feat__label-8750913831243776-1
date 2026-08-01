@@ -7,14 +7,17 @@ import com.rubber.inventory.common.Constants;
 import com.rubber.inventory.common.PageResult;
 import com.rubber.inventory.common.ResultCode;
 import com.rubber.inventory.dto.QueryDTO;
+import com.rubber.inventory.dto.StockDeductionDetail;
 import com.rubber.inventory.entity.*;
 import com.rubber.inventory.exception.BusinessException;
 import com.rubber.inventory.mapper.*;
+import com.rubber.inventory.service.BatchService;
 import com.rubber.inventory.service.InventoryService;
 import com.rubber.inventory.vo.InventoryVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +29,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -42,6 +46,7 @@ public class InventoryServiceImpl extends ServiceImpl<InventoryMapper, Inventory
     private final ProductMapper productMapper;
     private final WarehouseMapper warehouseMapper;
     private final InventoryAlertMapper inventoryAlertMapper;
+    private final BatchService batchService;
 
     @Override
     public PageResult<InventoryVO> page(QueryDTO queryDTO) {
@@ -211,6 +216,109 @@ public class InventoryServiceImpl extends ServiceImpl<InventoryMapper, Inventory
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public List<StockDeductionDetail> decreaseStockWithDetails(String itemType, Long itemId,
+                                                                 Long warehouseId, String batchNo,
+                                                                 BigDecimal quantity) {
+        List<StockDeductionDetail> details = new ArrayList<>();
+
+        if (StringUtils.hasText(batchNo)) {
+            Inventory inventory = baseMapper.selectByItemInfo(itemType, itemId, warehouseId, batchNo);
+            if (inventory == null || inventory.getQuantity().compareTo(quantity) < 0) {
+                if (inventory != null) {
+                    throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH,
+                            "批次[" + batchNo + "]库存不足，当前: " +
+                                    (inventory != null ? inventory.getQuantity() : 0) + ", 需要: " + quantity);
+                }
+                throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH, "批次库存记录不存在: " + batchNo);
+            }
+            BigDecimal before = inventory.getQuantity();
+            inventory.setQuantity(before.subtract(quantity));
+            this.updateById(inventory);
+            details.add(new StockDeductionDetail(inventory.getId(), batchNo,
+                    inventory.getStorageLocation(), before, quantity,
+                    inventory.getQuantity(), inventory.getAvgCost()));
+            return details;
+        }
+
+        List<Inventory> inventoryList = this.list(
+                new LambdaQueryWrapper<Inventory>()
+                        .eq(Inventory::getItemType, itemType)
+                        .eq(Inventory::getItemId, itemId)
+                        .eq(Inventory::getWarehouseId, warehouseId)
+                        .eq(Inventory::getDeleted, 0)
+                        .gt(Inventory::getQuantity, BigDecimal.ZERO)
+                        .orderByAsc(Inventory::getExpiryDate)
+        );
+
+        if (inventoryList.isEmpty()) {
+            throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH, "库存记录不存在");
+        }
+
+        BigDecimal totalStock = inventoryList.stream()
+                .map(Inventory::getQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (totalStock.compareTo(quantity) < 0) {
+            throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH,
+                    "库存不足，当前: " + totalStock + ", 需要: " + quantity);
+        }
+
+        BigDecimal remaining = quantity;
+        for (Inventory inv : inventoryList) {
+            if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
+
+            BigDecimal before = inv.getQuantity();
+            BigDecimal deduct = before.min(remaining);
+            inv.setQuantity(before.subtract(deduct));
+            remaining = remaining.subtract(deduct);
+            this.updateById(inv);
+
+            details.add(new StockDeductionDetail(inv.getId(), inv.getBatchNo(),
+                    inv.getStorageLocation(), before, deduct,
+                    inv.getQuantity(), inv.getAvgCost()));
+        }
+
+        log.debug("FIFO拆批扣减完成: 共涉及{}个批次, 总扣减{}", details.size(), quantity);
+        return details;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void triggerRealtimeAlertCheck(String itemType, Long itemId, Long warehouseId, String batchNo) {
+        try {
+            if (Constants.ITEM_TYPE_MATERIAL.equals(itemType) && itemId != null) {
+                Material material = materialMapper.selectById(itemId);
+                if (material != null && material.getMinStock() != null) {
+                    BigDecimal currentStock = getAvailableStock(itemType, itemId, warehouseId, null);
+                    if (currentStock.compareTo(material.getMinStock()) < 0) {
+                        String level = calculateLowStockLevel(currentStock, material.getMinStock());
+                        createAlert(null, itemType, itemId, warehouseId, batchNo,
+                                Constants.ALERT_TYPE_LOW_STOCK, level,
+                                material.getMinStock(), currentStock,
+                                "库存低于警戒线" + material.getMinStock(),
+                                "原料[" + material.getMaterialName() + "]库存不足，当前: " + currentStock + "，警戒线: " + material.getMinStock(),
+                                Constants.ALERT_SOURCE_REALTIME);
+                    }
+                }
+            } else if (Constants.ITEM_TYPE_PRODUCT.equals(itemType) && itemId != null) {
+                Product product = productMapper.selectById(itemId);
+                if (product != null && product.getMaxStock() != null) {
+                    BigDecimal currentStock = getAvailableStock(itemType, itemId, warehouseId, null);
+                    if (currentStock.compareTo(product.getMaxStock()) > 0) {
+                        createAlert(null, itemType, itemId, warehouseId, batchNo,
+                                Constants.ALERT_TYPE_OVER_STOCK, Constants.ALERT_LEVEL_HIGH,
+                                product.getMaxStock(), currentStock,
+                                "库存超过上限" + product.getMaxStock(),
+                                "产品[" + product.getProductName() + "]库存超限，当前: " + currentStock + "，上限: " + product.getMaxStock(),
+                                Constants.ALERT_SOURCE_REALTIME);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("实时预警检查失败: {}", e.getMessage(), e);
+        }
+    }
+
+    @Override
     public Map<String, Object> getStatistics() {
         Map<String, Object> stats = new HashMap<>();
 
@@ -249,12 +357,11 @@ public class InventoryServiceImpl extends ServiceImpl<InventoryMapper, Inventory
     }
 
     @Override
-    @Scheduled(cron = "0 0 8 * * ?") // 每天早上8点执行
+    @Scheduled(cron = "0 0 8 * * ?")
     @Transactional(rollbackFor = Exception.class)
     public void checkInventoryAlerts() {
         log.info("开始检查库存预警...");
 
-        // 检查原料库存不足
         List<Material> materials = materialMapper.selectList(
                 new LambdaQueryWrapper<Material>()
                         .eq(Material::getDeleted, 0)
@@ -263,15 +370,26 @@ public class InventoryServiceImpl extends ServiceImpl<InventoryMapper, Inventory
         );
 
         for (Material material : materials) {
-            BigDecimal currentStock = getAvailableStock(Constants.ITEM_TYPE_MATERIAL, material.getId(), null, null);
-            if (currentStock.compareTo(material.getMinStock()) < 0) {
-                createAlert(null, Constants.ITEM_TYPE_MATERIAL, material.getId(),
-                        Constants.ALERT_TYPE_LOW_STOCK,
-                        "原料[" + material.getMaterialName() + "]库存不足，当前: " + currentStock + "，警戒线: " + material.getMinStock());
+            List<Inventory> inventories = this.list(
+                    new LambdaQueryWrapper<Inventory>()
+                            .eq(Inventory::getItemType, Constants.ITEM_TYPE_MATERIAL)
+                            .eq(Inventory::getItemId, material.getId())
+                            .eq(Inventory::getDeleted, 0)
+                            .gt(Inventory::getQuantity, BigDecimal.ZERO)
+            );
+            BigDecimal totalStock = inventories.stream()
+                    .map(Inventory::getQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (totalStock.compareTo(material.getMinStock()) < 0) {
+                String level = calculateLowStockLevel(totalStock, material.getMinStock());
+                createAlert(null, Constants.ITEM_TYPE_MATERIAL, material.getId(), null, null,
+                        Constants.ALERT_TYPE_LOW_STOCK, level,
+                        material.getMinStock(), totalStock,
+                        "库存低于警戒线" + material.getMinStock(),
+                        "原料[" + material.getMaterialName() + "]库存不足，当前: " + totalStock + "，警戒线: " + material.getMinStock(),
+                        Constants.ALERT_SOURCE_SCHEDULED);
             }
         }
 
-        // 检查产品库存超限
         List<Product> products = productMapper.selectList(
                 new LambdaQueryWrapper<Product>()
                         .eq(Product::getDeleted, 0)
@@ -282,13 +400,15 @@ public class InventoryServiceImpl extends ServiceImpl<InventoryMapper, Inventory
         for (Product product : products) {
             BigDecimal currentStock = getAvailableStock(Constants.ITEM_TYPE_PRODUCT, product.getId(), null, null);
             if (currentStock.compareTo(product.getMaxStock()) > 0) {
-                createAlert(null, Constants.ITEM_TYPE_PRODUCT, product.getId(),
-                        Constants.ALERT_TYPE_OVER_STOCK,
-                        "产品[" + product.getProductName() + "]库存超限，当前: " + currentStock + "，上限: " + product.getMaxStock());
+                createAlert(null, Constants.ITEM_TYPE_PRODUCT, product.getId(), null, null,
+                        Constants.ALERT_TYPE_OVER_STOCK, Constants.ALERT_LEVEL_HIGH,
+                        product.getMaxStock(), currentStock,
+                        "库存超过上限" + product.getMaxStock(),
+                        "产品[" + product.getProductName() + "]库存超限，当前: " + currentStock + "，上限: " + product.getMaxStock(),
+                        Constants.ALERT_SOURCE_SCHEDULED);
             }
         }
 
-        // 检查即将过期的库存
         List<Inventory> expiringInventory = this.list(
                 new LambdaQueryWrapper<Inventory>()
                         .eq(Inventory::getDeleted, 0)
@@ -300,37 +420,65 @@ public class InventoryServiceImpl extends ServiceImpl<InventoryMapper, Inventory
         for (Inventory inventory : expiringInventory) {
             long daysToExpiry = ChronoUnit.DAYS.between(LocalDate.now(), inventory.getExpiryDate());
             String itemName = getItemName(inventory.getItemType(), inventory.getItemId());
+            String level = daysToExpiry <= 7 ? Constants.ALERT_LEVEL_CRITICAL :
+                    (daysToExpiry <= 15 ? Constants.ALERT_LEVEL_HIGH : Constants.ALERT_LEVEL_MEDIUM);
             createAlert(inventory.getId(), inventory.getItemType(), inventory.getItemId(),
-                    Constants.ALERT_TYPE_EXPIRING,
-                    "物料[" + itemName + "]批次[" + inventory.getBatchNo() + "]将在" + daysToExpiry + "天后过期");
+                    inventory.getWarehouseId(), inventory.getBatchNo(),
+                    Constants.ALERT_TYPE_EXPIRING, level,
+                    new BigDecimal(30), new BigDecimal(daysToExpiry),
+                    "30天内即将过期",
+                    "物料[" + itemName + "]批次[" + inventory.getBatchNo() + "]将在" + daysToExpiry + "天后过期",
+                    Constants.ALERT_SOURCE_SCHEDULED);
         }
 
         log.info("库存预警检查完成");
     }
 
-    private void createAlert(Long inventoryId, String itemType, Long itemId, String alertType, String message) {
-        // 检查是否已存在相同的未处理预警
-        long count = inventoryAlertMapper.selectCount(
-                new LambdaQueryWrapper<InventoryAlert>()
-                        .eq(InventoryAlert::getItemType, itemType)
-                        .eq(InventoryAlert::getItemId, itemId)
-                        .eq(InventoryAlert::getAlertType, alertType)
-                        .eq(InventoryAlert::getIsHandled, 0)
-                        .eq(InventoryAlert::getDeleted, 0)
-        );
+    private String calculateLowStockLevel(BigDecimal current, BigDecimal threshold) {
+        if (threshold.compareTo(BigDecimal.ZERO) <= 0) return Constants.ALERT_LEVEL_MEDIUM;
+        BigDecimal ratio = current.divide(threshold, 4, RoundingMode.HALF_UP);
+        if (ratio.compareTo(new BigDecimal("0.2")) <= 0) return Constants.ALERT_LEVEL_CRITICAL;
+        if (ratio.compareTo(new BigDecimal("0.5")) <= 0) return Constants.ALERT_LEVEL_HIGH;
+        if (ratio.compareTo(new BigDecimal("0.8")) <= 0) return Constants.ALERT_LEVEL_MEDIUM;
+        return Constants.ALERT_LEVEL_LOW;
+    }
+
+    private void createAlert(Long inventoryId, String itemType, Long itemId,
+                              Long warehouseId, String batchNo,
+                              String alertType, String alertLevel,
+                              BigDecimal thresholdValue, BigDecimal currentValue,
+                              String triggerCondition, String message, String alertSource) {
+        LambdaQueryWrapper<InventoryAlert> countWrapper = new LambdaQueryWrapper<InventoryAlert>()
+                .eq(InventoryAlert::getItemType, itemType)
+                .eq(InventoryAlert::getItemId, itemId)
+                .eq(InventoryAlert::getAlertType, alertType)
+                .eq(InventoryAlert::getIsHandled, 0)
+                .eq(InventoryAlert::getDeleted, 0);
+        if (warehouseId != null) countWrapper.eq(InventoryAlert::getWarehouseId, warehouseId);
+        if (StringUtils.hasText(batchNo)) countWrapper.eq(InventoryAlert::getBatchNo, batchNo);
+
+        long count = inventoryAlertMapper.selectCount(countWrapper);
 
         if (count == 0) {
             InventoryAlert alert = new InventoryAlert();
             alert.setInventoryId(inventoryId);
             alert.setItemType(itemType);
             alert.setItemId(itemId);
+            alert.setWarehouseId(warehouseId);
+            alert.setBatchNo(batchNo);
             alert.setAlertType(alertType);
+            alert.setAlertLevel(alertLevel);
+            alert.setThresholdValue(thresholdValue);
+            alert.setCurrentValue(currentValue);
+            alert.setTriggerCondition(triggerCondition);
             alert.setAlertMessage(message);
+            alert.setAlertSource(alertSource);
             alert.setIsHandled(0);
+            alert.setHandleStatus(Constants.HANDLE_STATUS_PENDING);
             alert.setAlertTime(LocalDateTime.now());
             inventoryAlertMapper.insert(alert);
 
-            log.warn("创建库存预警: {}", message);
+            log.warn("创建库存预警[{}]: {}", alertLevel, message);
         }
     }
 

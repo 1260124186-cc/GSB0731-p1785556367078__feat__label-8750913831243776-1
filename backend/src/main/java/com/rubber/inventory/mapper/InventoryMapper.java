@@ -58,9 +58,25 @@ public interface InventoryMapper extends BaseMapper<Inventory> {
     BigDecimal selectTotalQuantity(@Param("itemType") String itemType, @Param("itemId") Long itemId);
 
     /**
+     * 按批次号汇总实际库存（所有仓库）
+     */
+    @Select("SELECT COALESCE(SUM(quantity), 0) FROM biz_inventory " +
+            "WHERE batch_no = #{batchNo} AND deleted = 0")
+    BigDecimal sumQuantityByBatchNo(@Param("batchNo") String batchNo);
+
+    /**
+     * 按批次号和仓库汇总实际库存
+     */
+    @Select("SELECT COALESCE(SUM(quantity), 0) FROM biz_inventory " +
+            "WHERE batch_no = #{batchNo} AND warehouse_id = #{warehouseId} AND deleted = 0")
+    BigDecimal sumQuantityByBatchNoAndWarehouse(@Param("batchNo") String batchNo,
+                                                  @Param("warehouseId") Long warehouseId);
+
+    /**
      * 库存周转分析
      */
-    @Select("SELECT " +
+    @Select("<script>" +
+            "SELECT " +
             "CASE WHEN i.item_type = 'MATERIAL' THEN m.material_name ELSE p.product_name END as itemName, " +
             "i.item_type as itemType, " +
             "SUM(i.quantity) as quantity, " +
@@ -70,7 +86,13 @@ public interface InventoryMapper extends BaseMapper<Inventory> {
             "LEFT JOIN biz_material m ON i.item_type = 'MATERIAL' AND i.item_id = m.id " +
             "LEFT JOIN biz_product p ON i.item_type = 'PRODUCT' AND i.item_id = p.id " +
             "WHERE i.deleted = 0 AND i.quantity > 0 " +
+            "<if test='warehouseId != null'>AND i.warehouse_id = #{warehouseId}</if> " +
+            "<if test='itemType != null and itemType != \"\"'>AND i.item_type = #{itemType}</if> " +
+            "<if test='itemId != null'>AND i.item_id = #{itemId}</if> " +
             "GROUP BY i.item_type, i.item_id " +
-            "ORDER BY amount DESC")
-    List<Map<String, Object>> getTurnoverReport();
+            "ORDER BY amount DESC" +
+            "</script>")
+    List<Map<String, Object>> getTurnoverReport(@Param("warehouseId") Long warehouseId,
+                                                 @Param("itemType") String itemType,
+                                                 @Param("itemId") Long itemId);
 }

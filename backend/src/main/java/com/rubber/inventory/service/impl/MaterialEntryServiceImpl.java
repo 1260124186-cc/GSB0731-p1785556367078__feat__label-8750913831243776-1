@@ -12,6 +12,7 @@ import com.rubber.inventory.entity.*;
 import com.rubber.inventory.exception.BusinessException;
 import com.rubber.inventory.mapper.*;
 import com.rubber.inventory.security.SecurityUser;
+import com.rubber.inventory.service.BatchService;
 import com.rubber.inventory.service.MaterialEntryService;
 import com.rubber.inventory.service.InventoryService;
 import com.rubber.inventory.vo.MaterialEntryVO;
@@ -30,9 +31,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.stream.Collectors;
 
-/**
- * 原料入库Service实现
- */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -41,7 +39,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
     private final MaterialMapper materialMapper;
     private final SupplierMapper supplierMapper;
     private final WarehouseMapper warehouseMapper;
+    private final InventoryMapper inventoryMapper;
     private final InventoryService inventoryService;
+    private final BatchService batchService;
 
     @Override
     public PageResult<MaterialEntryVO> page(QueryDTO queryDTO) {
@@ -59,6 +59,12 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
         }
         if (queryDTO.getWarehouseId() != null) {
             wrapper.eq(MaterialEntry::getWarehouseId, queryDTO.getWarehouseId());
+        }
+        if (queryDTO.getItemId() != null) {
+            wrapper.eq(MaterialEntry::getMaterialId, queryDTO.getItemId());
+        }
+        if (queryDTO.getOperatorId() != null) {
+            wrapper.eq(MaterialEntry::getOperatorId, queryDTO.getOperatorId());
         }
         if (queryDTO.getStartDate() != null) {
             wrapper.ge(MaterialEntry::getEntryDate, queryDTO.getStartDate());
@@ -91,50 +97,55 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void create(MaterialEntryDTO dto) {
-        // 校验原料
         Material material = materialMapper.selectById(dto.getMaterialId());
-        if (material == null) {
-            throw new BusinessException("原料不存在");
-        }
-
-        // 校验供应商
+        if (material == null) throw new BusinessException("原料不存在");
         Supplier supplier = supplierMapper.selectById(dto.getSupplierId());
-        if (supplier == null) {
-            throw new BusinessException("供应商不存在");
-        }
-
-        // 校验仓库
+        if (supplier == null) throw new BusinessException("供应商不存在");
         Warehouse warehouse = warehouseMapper.selectById(dto.getWarehouseId());
-        if (warehouse == null) {
-            throw new BusinessException("仓库不存在");
-        }
+        if (warehouse == null) throw new BusinessException("仓库不存在");
 
         MaterialEntry entry = new MaterialEntry();
         BeanUtils.copyProperties(dto, entry);
-
-        // 生成入库单号
         entry.setEntryNo(generateEntryNo());
-
-        // 计算总金额
-        BigDecimal totalAmount = dto.getQuantity().multiply(dto.getUnitPrice());
-        entry.setTotalAmount(totalAmount);
-
-        // 设置操作人
+        entry.setTotalAmount(dto.getQuantity().multiply(dto.getUnitPrice()));
         entry.setOperatorId(getCurrentUserId());
-
         this.save(entry);
 
-        // 更新库存
+        BigDecimal beforeQty = inventoryMapper.sumQuantityByBatchNo(dto.getBatchNo());
+        if (beforeQty == null) beforeQty = BigDecimal.ZERO;
+
         inventoryService.increaseStock(
-                Constants.ITEM_TYPE_MATERIAL,
-                dto.getMaterialId(),
-                dto.getWarehouseId(),
-                dto.getStorageLocation(),
-                dto.getBatchNo(),
-                dto.getQuantity(),
-                dto.getUnitPrice(),
-                material.getShelfLifeDays()
+                Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(), dto.getWarehouseId(),
+                dto.getStorageLocation(), dto.getBatchNo(), dto.getQuantity(),
+                dto.getUnitPrice(), material.getShelfLifeDays()
         );
+
+        LocalDate productionDate = LocalDate.now();
+        LocalDate expiryDate = material.getShelfLifeDays() != null && material.getShelfLifeDays() > 0
+                ? productionDate.plusDays(material.getShelfLifeDays()) : null;
+
+        batchService.getOrCreateBatch(
+                dto.getBatchNo(), Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(),
+                dto.getWarehouseId(), dto.getStorageLocation(),
+                Constants.BATCH_SOURCE_MATERIAL_ENTRY, entry.getId(), entry.getEntryNo(),
+                dto.getSupplierId(), null,
+                dto.getQuantity(), dto.getUnit(), dto.getUnitPrice(),
+                productionDate, expiryDate,
+                getCurrentUserId(), dto.getRemark()
+        );
+
+        batchService.recordTransaction(
+                dto.getBatchNo(), Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(),
+                dto.getWarehouseId(), dto.getStorageLocation(),
+                Constants.TXN_TYPE_MATERIAL_IN, Constants.TXN_DIRECTION_IN,
+                dto.getQuantity(), beforeQty, dto.getUnitPrice(),
+                Constants.BATCH_SOURCE_MATERIAL_ENTRY, entry.getId(), entry.getEntryNo(),
+                getCurrentUserId(), getCurrentUserName(),
+                "原料入库：" + entry.getEntryNo()
+        );
+
+        inventoryService.triggerRealtimeAlertCheck(
+                Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(), dto.getWarehouseId(), dto.getBatchNo());
 
         log.info("原料入库成功: 单号={}, 原料={}, 数量={}", entry.getEntryNo(), material.getMaterialName(), dto.getQuantity());
     }
@@ -143,43 +154,60 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
     @Transactional(rollbackFor = Exception.class)
     public void update(MaterialEntryDTO dto) {
         MaterialEntry oldEntry = this.getById(dto.getId());
-        if (oldEntry == null) {
-            throw new BusinessException(ResultCode.DATA_NOT_FOUND, "入库记录不存在");
-        }
+        if (oldEntry == null) throw new BusinessException(ResultCode.DATA_NOT_FOUND, "入库记录不存在");
 
-        // 先回滚原有库存
+        batchService.reverseTransactionsBySource(
+                Constants.BATCH_SOURCE_MATERIAL_ENTRY, oldEntry.getId(),
+                getCurrentUserId(), getCurrentUserName(), "修改入库单冲正");
+
         inventoryService.decreaseStock(
-                Constants.ITEM_TYPE_MATERIAL,
-                oldEntry.getMaterialId(),
-                oldEntry.getWarehouseId(),
-                oldEntry.getBatchNo(),
-                oldEntry.getQuantity()
+                Constants.ITEM_TYPE_MATERIAL, oldEntry.getMaterialId(),
+                oldEntry.getWarehouseId(), oldEntry.getBatchNo(), oldEntry.getQuantity()
         );
 
-        // 更新入库记录
+        Material material = materialMapper.selectById(dto.getMaterialId());
+
         MaterialEntry entry = new MaterialEntry();
         BeanUtils.copyProperties(dto, entry);
         entry.setEntryNo(oldEntry.getEntryNo());
-
-        BigDecimal totalAmount = dto.getQuantity().multiply(dto.getUnitPrice());
-        entry.setTotalAmount(totalAmount);
-
+        entry.setTotalAmount(dto.getQuantity().multiply(dto.getUnitPrice()));
         this.updateById(entry);
 
-        // 获取原料信息
-        Material material = materialMapper.selectById(dto.getMaterialId());
+        BigDecimal beforeQty = inventoryMapper.sumQuantityByBatchNo(dto.getBatchNo());
+        if (beforeQty == null) beforeQty = BigDecimal.ZERO;
 
-        // 重新增加库存
         inventoryService.increaseStock(
-                Constants.ITEM_TYPE_MATERIAL,
-                dto.getMaterialId(),
-                dto.getWarehouseId(),
-                dto.getStorageLocation(),
-                dto.getBatchNo(),
-                dto.getQuantity(),
-                dto.getUnitPrice(),
-                material != null ? material.getShelfLifeDays() : null
+                Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(), dto.getWarehouseId(),
+                dto.getStorageLocation(), dto.getBatchNo(), dto.getQuantity(),
+                dto.getUnitPrice(), material != null ? material.getShelfLifeDays() : null
         );
+
+        LocalDate productionDate = LocalDate.now();
+        LocalDate expiryDate = material != null && material.getShelfLifeDays() != null && material.getShelfLifeDays() > 0
+                ? productionDate.plusDays(material.getShelfLifeDays()) : null;
+
+        batchService.getOrCreateBatch(
+                dto.getBatchNo(), Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(),
+                dto.getWarehouseId(), dto.getStorageLocation(),
+                Constants.BATCH_SOURCE_MATERIAL_ENTRY, entry.getId(), entry.getEntryNo(),
+                dto.getSupplierId(), null,
+                dto.getQuantity(), dto.getUnit(), dto.getUnitPrice(),
+                productionDate, expiryDate,
+                getCurrentUserId(), dto.getRemark()
+        );
+
+        batchService.recordTransaction(
+                dto.getBatchNo(), Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(),
+                dto.getWarehouseId(), dto.getStorageLocation(),
+                Constants.TXN_TYPE_MATERIAL_IN, Constants.TXN_DIRECTION_IN,
+                dto.getQuantity(), beforeQty, dto.getUnitPrice(),
+                Constants.BATCH_SOURCE_MATERIAL_ENTRY, entry.getId(), entry.getEntryNo(),
+                getCurrentUserId(), getCurrentUserName(),
+                "原料入库修改：" + entry.getEntryNo()
+        );
+
+        inventoryService.triggerRealtimeAlertCheck(
+                Constants.ITEM_TYPE_MATERIAL, dto.getMaterialId(), dto.getWarehouseId(), dto.getBatchNo());
 
         log.info("原料入库更新成功: 单号={}", entry.getEntryNo());
     }
@@ -188,20 +216,21 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         MaterialEntry entry = this.getById(id);
-        if (entry == null) {
-            throw new BusinessException(ResultCode.DATA_NOT_FOUND, "入库记录不存在");
-        }
+        if (entry == null) throw new BusinessException(ResultCode.DATA_NOT_FOUND, "入库记录不存在");
 
-        // 回滚库存
+        batchService.reverseTransactionsBySource(
+                Constants.BATCH_SOURCE_MATERIAL_ENTRY, entry.getId(),
+                getCurrentUserId(), getCurrentUserName(), "删除入库单冲正");
+
         inventoryService.decreaseStock(
-                Constants.ITEM_TYPE_MATERIAL,
-                entry.getMaterialId(),
-                entry.getWarehouseId(),
-                entry.getBatchNo(),
-                entry.getQuantity()
+                Constants.ITEM_TYPE_MATERIAL, entry.getMaterialId(),
+                entry.getWarehouseId(), entry.getBatchNo(), entry.getQuantity()
         );
 
         this.removeById(id);
+
+        inventoryService.triggerRealtimeAlertCheck(
+                Constants.ITEM_TYPE_MATERIAL, entry.getMaterialId(), entry.getWarehouseId(), entry.getBatchNo());
 
         log.info("原料入库删除成功: 单号={}", entry.getEntryNo());
     }
@@ -210,13 +239,10 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
     public String generateEntryNo() {
         String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         String prefix = Constants.ENTRY_NO_PREFIX + dateStr;
-
-        // 查询今日最大单号
         long count = this.count(
                 new LambdaQueryWrapper<MaterialEntry>()
                         .likeRight(MaterialEntry::getEntryNo, prefix)
         );
-
         return prefix + String.format("%04d", count + 1);
     }
 
@@ -224,24 +250,15 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
         MaterialEntryVO vo = new MaterialEntryVO();
         BeanUtils.copyProperties(entry, vo);
 
-        // 获取原料名称
         Material material = materialMapper.selectById(entry.getMaterialId());
         if (material != null) {
             vo.setMaterialCode(material.getMaterialCode());
             vo.setMaterialName(material.getMaterialName());
         }
-
-        // 获取供应商名称
         Supplier supplier = supplierMapper.selectById(entry.getSupplierId());
-        if (supplier != null) {
-            vo.setSupplierName(supplier.getSupplierName());
-        }
-
-        // 获取仓库名称
+        if (supplier != null) vo.setSupplierName(supplier.getSupplierName());
         Warehouse warehouse = warehouseMapper.selectById(entry.getWarehouseId());
-        if (warehouse != null) {
-            vo.setWarehouseName(warehouse.getWarehouseName());
-        }
+        if (warehouse != null) vo.setWarehouseName(warehouse.getWarehouseName());
 
         return vo;
     }
@@ -250,6 +267,14 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof SecurityUser) {
             return ((SecurityUser) authentication.getPrincipal()).getId();
+        }
+        return null;
+    }
+
+    private String getCurrentUserName() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof SecurityUser) {
+            return ((SecurityUser) authentication.getPrincipal()).getRealName();
         }
         return null;
     }
