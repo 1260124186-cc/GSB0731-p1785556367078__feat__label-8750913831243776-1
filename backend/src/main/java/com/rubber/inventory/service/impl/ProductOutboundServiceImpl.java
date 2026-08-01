@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.rubber.inventory.common.Constants;
 import com.rubber.inventory.common.PageResult;
 import com.rubber.inventory.common.ResultCode;
+import com.rubber.inventory.dto.MovementContext;
 import com.rubber.inventory.dto.ProductOutboundDTO;
 import com.rubber.inventory.dto.QueryDTO;
 import com.rubber.inventory.entity.*;
@@ -154,7 +155,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 dto.getProductId(),
                 dto.getWarehouseId(),
                 dto.getBatchNo(),
-                quantityInKg
+                quantityInKg,
+                new MovementContext(Constants.MOVEMENT_TYPE_OUTBOUND, Constants.MOVEMENT_TYPE_OUTBOUND,
+                        outbound.getId(), outbound.getOutboundNo(), outbound.getOperatorId(), "产品出库")
         );
 
         log.info("产品出库成功: 单号={}, 产品={}, 数量={} 公斤", outbound.getOutboundNo(), product.getProductName(), quantityInKg);
@@ -177,7 +180,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 oldOutbound.getBatchNo(),
                 oldOutbound.getQuantity(),
                 oldOutbound.getUnitPrice(),
-                null
+                null,
+                new MovementContext(Constants.MOVEMENT_TYPE_ADJUST, Constants.MOVEMENT_TYPE_OUTBOUND,
+                        oldOutbound.getId(), oldOutbound.getOutboundNo(), getCurrentUserId(), "出库单修改-恢复原库存")
         );
 
         // 单位转换：如果是吨，转换为公斤
@@ -200,7 +205,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                     oldOutbound.getProductId(),
                     oldOutbound.getWarehouseId(),
                     oldOutbound.getBatchNo(),
-                    oldOutbound.getQuantity()
+                    oldOutbound.getQuantity(),
+                    new MovementContext(Constants.MOVEMENT_TYPE_ADJUST, Constants.MOVEMENT_TYPE_OUTBOUND,
+                            oldOutbound.getId(), oldOutbound.getOutboundNo(), getCurrentUserId(), "出库单修改-校验失败回滚")
             );
             throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH,
                     "库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤");
@@ -226,7 +233,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 dto.getProductId(),
                 dto.getWarehouseId(),
                 dto.getBatchNo(),
-                quantityInKg
+                quantityInKg,
+                new MovementContext(Constants.MOVEMENT_TYPE_OUTBOUND, Constants.MOVEMENT_TYPE_OUTBOUND,
+                        outbound.getId(), outbound.getOutboundNo(), getCurrentUserId(), "出库单修改-重新出库")
         );
 
         log.info("产品出库更新成功: 单号={}", outbound.getOutboundNo());
@@ -249,7 +258,9 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 outbound.getBatchNo(),
                 outbound.getQuantity(),
                 outbound.getUnitPrice(),
-                null
+                null,
+                new MovementContext(Constants.MOVEMENT_TYPE_ADJUST, Constants.MOVEMENT_TYPE_OUTBOUND,
+                        outbound.getId(), outbound.getOutboundNo(), getCurrentUserId(), "出库单删除-恢复库存")
         );
 
         this.removeById(id);

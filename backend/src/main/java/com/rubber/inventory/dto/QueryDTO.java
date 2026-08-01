@@ -64,4 +64,24 @@ public class QueryDTO {
      * 物料类型
      */
     private String itemType;
+
+    /**
+     * 仅看存在未处理预警的库存（库存列表筛选）
+     */
+    private Boolean hasAlert;
+
+    /**
+     * 仅看存在异常异动的库存（库存列表筛选）
+     */
+    private Boolean hasAnomaly;
+
+    /**
+     * 规格（原料/产品规格模糊匹配）
+     */
+    private String spec;
+
+    /**
+     * 有效状态（批次状态）：NORMAL/NEAR_EXPIRY/EXPIRED/DEPLETED
+     */
+    private String batchStatus;
 }

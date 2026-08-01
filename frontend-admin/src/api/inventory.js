@@ -89,6 +89,36 @@ export function handleInventoryAlert(id, data) {
   return request.put(`/inventory-alerts/${id}/handle`, data)
 }
 
+// 预警处理记录
+export function getAlertRecords(id) {
+  return request.get(`/inventory-alerts/${id}/records`)
+}
+
+// 库存异动流水 / 批次追踪 / 异动分析
+export function getInventoryMovements(params) {
+  return request.get('/inventory-movements', { params })
+}
+
+export function getBatchTrace(params) {
+  return request.get('/inventory-movements/batch-trace', { params })
+}
+
+export function analyzeInventoryMovement(params) {
+  return request.get('/inventory-movements/analyze', { params })
+}
+
+export function getMovementOperators() {
+  return request.get('/inventory-movements/operators')
+}
+
+export function exportInventoryMovementsToExcel(params) {
+  return request.get('/inventory-movements/export/excel', { params, responseType: 'blob' })
+}
+
+export function exportInventoryMovementsToPdf(params) {
+  return request.get('/inventory-movements/export/pdf', { params, responseType: 'blob' })
+}
+
 // 库存盘点
 export function getInventoryChecks(params) {
   return request.get('/inventory-checks', { params })

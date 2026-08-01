@@ -340,9 +340,17 @@ CREATE TABLE IF NOT EXISTS biz_inventory_alert (
     inventory_id BIGINT COMMENT '库存ID',
     item_type VARCHAR(20) COMMENT '物料类型',
     item_id BIGINT COMMENT '物料ID',
-    alert_type VARCHAR(50) NOT NULL COMMENT '预警类型：LOW_STOCK-库存不足，OVER_STOCK-库存超限，EXPIRING-即将过期',
+    warehouse_id BIGINT COMMENT '仓库ID',
+    batch_no VARCHAR(50) COMMENT '批次号',
+    alert_type VARCHAR(50) NOT NULL COMMENT '预警类型：LOW_STOCK-库存不足，OVER_STOCK-库存超限，EXPIRING-即将过期，NEAR_THRESHOLD-接近阈值',
+    alert_source VARCHAR(20) DEFAULT 'SCHEDULED' COMMENT '预警来源：SCHEDULED-定时扫描，REALTIME-实时触发，MANUAL-手工',
+    alert_level VARCHAR(20) DEFAULT 'WARNING' COMMENT '预警级别：INFO-提示，WARNING-警告，CRITICAL-严重',
     alert_message VARCHAR(500) COMMENT '预警消息',
-    is_handled TINYINT DEFAULT 0 COMMENT '是否已处理：0-未处理，1-已处理',
+    trigger_condition VARCHAR(500) COMMENT '触发条件',
+    current_stock DECIMAL(15,2) COMMENT '触发时当前库存快照',
+    threshold DECIMAL(15,2) COMMENT '触发时阈值快照',
+    is_handled TINYINT DEFAULT 0 COMMENT '是否已处理：0-未处理，1-已处理（与handle_status同步）',
+    handle_status VARCHAR(20) DEFAULT 'PENDING' COMMENT '处理状态：PENDING-待处理，PROCESSING-处理中，RESOLVED-已处理，IGNORED-已忽略',
     alert_time DATETIME NOT NULL COMMENT '预警时间',
     handler_id BIGINT COMMENT '处理人ID',
     handle_time DATETIME COMMENT '处理时间',
@@ -352,8 +360,59 @@ CREATE TABLE IF NOT EXISTS biz_inventory_alert (
     deleted INT DEFAULT 0 COMMENT '逻辑删除',
     INDEX idx_alert_type (alert_type),
     INDEX idx_is_handled (is_handled),
+    INDEX idx_handle_status (handle_status),
     INDEX idx_alert_time (alert_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='库存预警表';
+
+-- 库存预警处理记录表
+CREATE TABLE IF NOT EXISTS biz_inventory_alert_record (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    alert_id BIGINT NOT NULL COMMENT '预警ID',
+    action VARCHAR(20) NOT NULL COMMENT '处理动作：PROCESSING-开始处理，RESOLVED-处理完成，IGNORED-忽略，REOPEN-重新打开',
+    from_status VARCHAR(20) COMMENT '原处理状态',
+    to_status VARCHAR(20) COMMENT '新处理状态',
+    handler_id BIGINT COMMENT '处理人ID',
+    handle_remark VARCHAR(500) COMMENT '处理备注',
+    handle_time DATETIME NOT NULL COMMENT '处理时间',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    INDEX idx_alert_id (alert_id),
+    INDEX idx_handle_time (handle_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='库存预警处理记录表';
+
+-- 库存异动流水表
+CREATE TABLE IF NOT EXISTS biz_inventory_movement (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    movement_no VARCHAR(50) NOT NULL COMMENT '异动单号',
+    item_type VARCHAR(20) NOT NULL COMMENT '物料类型：MATERIAL-原料，PRODUCT-产品',
+    item_id BIGINT NOT NULL COMMENT '物料ID',
+    warehouse_id BIGINT COMMENT '仓库ID',
+    storage_location VARCHAR(50) COMMENT '库位编号',
+    batch_no VARCHAR(50) COMMENT '批次号',
+    movement_type VARCHAR(20) NOT NULL COMMENT '异动类型：ENTRY-入库，OUTBOUND-出库，ADJUST-人工调整，CHECK_DIFF-盘点差异',
+    direction VARCHAR(10) NOT NULL COMMENT '异动方向：IN-增加，OUT-减少',
+    quantity DECIMAL(15,2) NOT NULL COMMENT '变化数量（绝对值）',
+    before_quantity DECIMAL(15,2) COMMENT '变化前数量',
+    after_quantity DECIMAL(15,2) COMMENT '变化后数量',
+    unit_price DECIMAL(15,4) COMMENT '单价',
+    source_type VARCHAR(20) COMMENT '来源单据类型：ENTRY-入库单，OUTBOUND-出库单，ADJUST-调整，CHECK-盘点',
+    source_id BIGINT COMMENT '来源单据ID',
+    source_no VARCHAR(50) COMMENT '来源单据号',
+    anomaly_type VARCHAR(30) DEFAULT 'NORMAL' COMMENT '异常标记：NORMAL-正常，ABNORMAL_FLUCTUATION-异常波动，DUPLICATE_OP-重复操作',
+    operator_id BIGINT COMMENT '操作人ID',
+    movement_time DATETIME NOT NULL COMMENT '异动时间',
+    remark VARCHAR(500) COMMENT '备注',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    INDEX idx_item (item_type, item_id),
+    INDEX idx_batch_no (batch_no),
+    INDEX idx_warehouse_id (warehouse_id),
+    INDEX idx_movement_time (movement_time),
+    INDEX idx_movement_type (movement_type),
+    INDEX idx_source (source_type, source_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='库存异动流水表';
 
 -- 库存盘点表
 CREATE TABLE IF NOT EXISTS biz_inventory_check (

@@ -7,6 +7,7 @@ import com.rubber.inventory.common.Constants;
 import com.rubber.inventory.common.PageResult;
 import com.rubber.inventory.common.ResultCode;
 import com.rubber.inventory.dto.MaterialEntryDTO;
+import com.rubber.inventory.dto.MovementContext;
 import com.rubber.inventory.dto.QueryDTO;
 import com.rubber.inventory.entity.*;
 import com.rubber.inventory.exception.BusinessException;
@@ -133,7 +134,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 dto.getBatchNo(),
                 dto.getQuantity(),
                 dto.getUnitPrice(),
-                material.getShelfLifeDays()
+                material.getShelfLifeDays(),
+                new MovementContext(Constants.MOVEMENT_TYPE_ENTRY, Constants.MOVEMENT_TYPE_ENTRY,
+                        entry.getId(), entry.getEntryNo(), entry.getOperatorId(), "原料入库")
         );
 
         log.info("原料入库成功: 单号={}, 原料={}, 数量={}", entry.getEntryNo(), material.getMaterialName(), dto.getQuantity());
@@ -153,7 +156,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 oldEntry.getMaterialId(),
                 oldEntry.getWarehouseId(),
                 oldEntry.getBatchNo(),
-                oldEntry.getQuantity()
+                oldEntry.getQuantity(),
+                new MovementContext(Constants.MOVEMENT_TYPE_ADJUST, Constants.MOVEMENT_TYPE_ENTRY,
+                        oldEntry.getId(), oldEntry.getEntryNo(), getCurrentUserId(), "入库单修改-回滚原库存")
         );
 
         // 更新入库记录
@@ -178,7 +183,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 dto.getBatchNo(),
                 dto.getQuantity(),
                 dto.getUnitPrice(),
-                material != null ? material.getShelfLifeDays() : null
+                material != null ? material.getShelfLifeDays() : null,
+                new MovementContext(Constants.MOVEMENT_TYPE_ENTRY, Constants.MOVEMENT_TYPE_ENTRY,
+                        entry.getId(), entry.getEntryNo(), getCurrentUserId(), "入库单修改-重新入库")
         );
 
         log.info("原料入库更新成功: 单号={}", entry.getEntryNo());
@@ -198,7 +205,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 entry.getMaterialId(),
                 entry.getWarehouseId(),
                 entry.getBatchNo(),
-                entry.getQuantity()
+                entry.getQuantity(),
+                new MovementContext(Constants.MOVEMENT_TYPE_ADJUST, Constants.MOVEMENT_TYPE_ENTRY,
+                        entry.getId(), entry.getEntryNo(), getCurrentUserId(), "入库单删除-回滚库存")
         );
 
         this.removeById(id);
