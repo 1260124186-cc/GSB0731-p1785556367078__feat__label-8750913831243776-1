@@ -63,11 +63,12 @@
         <el-table-column prop="entryDate" label="入库日期" width="110">
           <template #default="{ row }">{{ formatDate(row.entryDate) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" width="340" fixed="right">
           <template #default="{ row }">
             <el-button class="table-btn table-btn-warning" @click="handleEdit(row)">编辑</el-button>
             <el-button class="table-btn table-btn-info" @click="handleView(row)">详情</el-button>
             <el-button class="table-btn table-btn-primary" @click="handlePrint(row)">打印</el-button>
+            <el-button class="table-btn table-btn-primary" @click="handleTrace(row)">追踪</el-button>
             <el-popconfirm title="确定要删除吗？" @confirm="handleDelete(row.id)">
               <template #reference>
                 <el-button class="table-btn table-btn-danger">删除</el-button>
@@ -206,6 +207,9 @@
         <el-descriptions-item label="备注" :span="2">{{ detail.remark }}</el-descriptions-item>
       </el-descriptions>
     </el-dialog>
+
+    <!-- 批次追踪抽屉 -->
+    <BatchTrace v-model="traceVisible" item-type="MATERIAL" :item-id="traceQuery.itemId" :batch-no="traceQuery.batchNo" />
   </div>
 </template>
 
@@ -215,7 +219,18 @@ import { getMaterialEntries, createMaterialEntry, updateMaterialEntry, deleteMat
 import { getAllMaterials, getAllSuppliers } from '@/api/material'
 import { getAllWarehouses } from '@/api/inventory'
 import { formatDate, formatMoney, formatQuantity, downloadBlob } from '@/utils'
+import BatchTrace from '@/components/BatchTrace/index.vue'
 import { ElMessage } from 'element-plus'
+
+// 批次追踪相关
+const traceVisible = ref(false)
+const traceQuery = reactive({ itemId: null, batchNo: '' })
+
+const handleTrace = (row) => {
+  traceQuery.itemId = row.materialId
+  traceQuery.batchNo = row.batchNo
+  traceVisible.value = true
+}
 
 // 查询表单
 const queryForm = reactive({

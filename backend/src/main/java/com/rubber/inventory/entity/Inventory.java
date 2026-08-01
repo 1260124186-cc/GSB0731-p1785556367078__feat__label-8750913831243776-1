@@ -41,6 +41,11 @@ public class Inventory extends BaseEntity {
     private String batchNo;
 
     /**
+     * 批次状态：NORMAL-正常，FROZEN-冻结
+     */
+    private String batchStatus;
+
+    /**
      * 库存数量
      */
     private BigDecimal quantity;

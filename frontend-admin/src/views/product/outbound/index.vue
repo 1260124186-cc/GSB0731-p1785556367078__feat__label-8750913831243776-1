@@ -51,11 +51,12 @@
         <el-table-column prop="outboundDate" label="出库日期" width="110">
           <template #default="{ row }">{{ formatDate(row.outboundDate) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" width="340" fixed="right">
           <template #default="{ row }">
             <el-button class="table-btn table-btn-warning" @click="handleEdit(row)">编辑</el-button>
             <el-button class="table-btn table-btn-info" @click="handleView(row)">详情</el-button>
             <el-button class="table-btn table-btn-primary" @click="handlePrint(row)">打印</el-button>
+            <el-button class="table-btn table-btn-primary" @click="handleTrace(row)">追踪</el-button>
             <el-popconfirm title="确定要删除吗？" @confirm="handleDelete(row.id)">
               <template #reference><el-button class="table-btn table-btn-danger">删除</el-button></template>
             </el-popconfirm>
@@ -73,7 +74,7 @@
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="产品" prop="productId">
-              <el-select v-model="form.productId" placeholder="请选择" filterable style="width: 100%">
+              <el-select v-model="form.productId" placeholder="请选择" filterable style="width: 100%" @change="handleProductChange">
                 <el-option v-for="item in products" :key="item.id" :label="item.productName" :value="item.id">
                   <span>{{ item.productCode }} - {{ item.productName }}</span>
                 </el-option>
@@ -82,7 +83,15 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="批次号" prop="batchNo">
-              <el-input v-model="form.batchNo" placeholder="请输入" />
+              <el-select v-model="form.batchNo" placeholder="请先选择产品和仓库" filterable style="width: 100%" @change="handleBatchChange">
+                <el-option v-for="item in batchOptions" :key="item.batchNo" :label="item.batchNo" :value="item.batchNo" :disabled="item.batchStatus === 'FROZEN'">
+                  <span>{{ item.batchNo }}</span>
+                  <span style="float: right; color: #8c8c8c; font-size: 12px">
+                    可用 {{ formatQuantity(item.quantity) }} 公斤
+                    <el-tag v-if="item.batchStatus === 'FROZEN'" type="danger" size="small" style="margin-left: 4px">冻结</el-tag>
+                  </span>
+                </el-option>
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -122,7 +131,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="仓库" prop="warehouseId">
-              <el-select v-model="form.warehouseId" placeholder="请选择" style="width: 100%">
+              <el-select v-model="form.warehouseId" placeholder="请选择" style="width: 100%" @change="handleWarehouseChange">
                 <el-option v-for="item in warehouses" :key="item.id" :label="item.warehouseName" :value="item.id" />
               </el-select>
             </el-form-item>
@@ -184,14 +193,28 @@
         <el-descriptions-item label="备注" :span="2">{{ detail.remark }}</el-descriptions-item>
       </el-descriptions>
     </el-dialog>
+
+    <!-- 批次追踪抽屉 -->
+    <BatchTrace v-model="traceVisible" item-type="PRODUCT" :item-id="traceQuery.itemId" :batch-no="traceQuery.batchNo" />
   </div>
 </template>
 
 <script setup>
 import { Search, Refresh, Plus, Download, ArrowDown } from '@element-plus/icons-vue'
 import { getProductOutbounds, createProductOutbound, updateProductOutbound, deleteProductOutbound, getProductOutbound, getAllProducts, getAllCustomers, exportProductOutboundsToExcel, exportProductOutboundsToPdf, printProductOutbound } from '@/api/product'
-import { getAllWarehouses } from '@/api/inventory'
+import { getAllWarehouses, getInventory } from '@/api/inventory'
 import { formatDate, formatMoney, formatQuantity, downloadBlob } from '@/utils'
+import BatchTrace from '@/components/BatchTrace/index.vue'
+
+// 批次追踪相关
+const traceVisible = ref(false)
+const traceQuery = reactive({ itemId: null, batchNo: '' })
+
+const handleTrace = (row) => {
+  traceQuery.itemId = row.productId
+  traceQuery.batchNo = row.batchNo
+  traceVisible.value = true
+}
 import { ElMessage } from 'element-plus'
 
 const queryForm = reactive({ current: 1, size: 10, keyword: '', customerId: null, startDate: null, endDate: null })
@@ -216,13 +239,39 @@ const form = reactive({
 
 const rules = {
   productId: [{ required: true, message: '请选择产品', trigger: 'change' }],
-  batchNo: [{ required: true, message: '请输入批次号', trigger: 'blur' }],
+  batchNo: [{ required: true, message: '请选择出库批次', trigger: 'change' }],
   quantity: [{ required: true, message: '请输入数量', trigger: 'blur' }],
   unit: [{ required: true, message: '请选择单位', trigger: 'change' }],
   unitPrice: [{ required: true, message: '请输入单价', trigger: 'blur' }],
   customerId: [{ required: true, message: '请选择客户', trigger: 'change' }],
   warehouseId: [{ required: true, message: '请选择仓库', trigger: 'change' }],
   outboundDate: [{ required: true, message: '请选择出库日期', trigger: 'change' }]
+}
+
+// 可选批次（按产品+仓库联动的真实库存批次）
+const batchOptions = ref([])
+
+const fetchBatchOptions = async () => {
+  if (!form.productId || !form.warehouseId) {
+    batchOptions.value = []
+    return
+  }
+  try {
+    const res = await getInventory({ current: 1, size: 100, itemType: 'PRODUCT', itemId: form.productId, warehouseId: form.warehouseId })
+    batchOptions.value = res.records || []
+    // 编辑时若原批次已出清，保留原批次选项用于展示
+    if (form.batchNo && !batchOptions.value.some(b => b.batchNo === form.batchNo)) {
+      batchOptions.value = [{ batchNo: form.batchNo, quantity: 0, batchStatus: 'NORMAL' }, ...batchOptions.value]
+    }
+  } catch (e) { console.error(e) }
+}
+
+const handleProductChange = () => { form.batchNo = ''; fetchBatchOptions() }
+const handleWarehouseChange = () => { form.batchNo = ''; fetchBatchOptions() }
+// 选中批次后带出该批次所在库位
+const handleBatchChange = (batchNo) => {
+  const row = batchOptions.value.find(b => b.batchNo === batchNo)
+  if (row?.storageLocation) form.storageLocation = row.storageLocation
 }
 
 const detailVisible = ref(false)
@@ -257,8 +306,8 @@ const resetForm = () => {
   Object.assign(form, { id: null, productId: null, batchNo: '', quantity: null, unit: '公斤', unitPrice: null, customerId: null, destination: '', warehouseId: null, storageLocation: '', outboundDate: null, transportMethod: '', transporter: '', trackingNo: '', remark: '' })
 }
 
-const handleAdd = () => { resetForm(); dialogTitle.value = '新增出库'; dialogVisible.value = true }
-const handleEdit = (row) => { resetForm(); Object.assign(form, row); dialogTitle.value = '编辑出库'; dialogVisible.value = true }
+const handleAdd = () => { resetForm(); batchOptions.value = []; dialogTitle.value = '新增出库'; dialogVisible.value = true }
+const handleEdit = (row) => { resetForm(); Object.assign(form, row); fetchBatchOptions(); dialogTitle.value = '编辑出库'; dialogVisible.value = true }
 const handleView = async (row) => { detail.value = await getProductOutbound(row.id); detailVisible.value = true }
 const handleDelete = async (id) => { await deleteProductOutbound(id); ElMessage.success('删除成功'); fetchData() }
 

@@ -87,6 +87,16 @@ INSERT INTO biz_inventory (item_type, item_id, warehouse_id, storage_location, b
 ('PRODUCT', 2, 3, 'C-01-02', 'TIRE20260102', 6500.00, 18.00, '2026-01-20', NULL),
 ('PRODUCT', 3, 3, 'C-01-01', 'BELT20260103', 4200.00, 15.00, '2026-01-25', NULL);
 
+-- 库存异动流水（与上方入库/出库/库存数据对应，支撑批次追踪与异动分析）
+INSERT INTO biz_inventory_transaction (item_type, item_id, warehouse_id, storage_location, batch_no, change_type, biz_type, biz_id, biz_no, change_quantity, before_quantity, after_quantity, anomaly_type, unit, operator_id, remark, trans_time) VALUES
+('MATERIAL', 1, 1, 'A-01-01', 'NR20260201', 'IN', 'MATERIAL_ENTRY', 1, 'RK20260201001', 10000.00, 0.00, 10000.00, 'NORMAL', '公斤', 1, '原料入库', '2026-02-01 09:00:00'),
+('MATERIAL', 2, 1, 'A-01-02', 'NR20260202', 'IN', 'MATERIAL_ENTRY', 2, 'RK20260202001', 8000.00, 0.00, 8000.00, 'NORMAL', '公斤', 1, '原料入库', '2026-02-02 09:00:00'),
+('MATERIAL', 3, 2, 'B-01-01', 'SR20260203', 'IN', 'MATERIAL_ENTRY', 3, 'RK20260203001', 5000.00, 0.00, 5000.00, 'NORMAL', '公斤', 1, '原料入库', '2026-02-03 09:00:00'),
+('MATERIAL', 5, 4, 'D-01-01', 'RA20260204', 'IN', 'MATERIAL_ENTRY', 4, 'RK20260204001', 1000.00, 0.00, 1000.00, 'NORMAL', '公斤', 1, '原料入库', '2026-02-04 09:00:00'),
+('PRODUCT', 1, 3, 'C-01-01', 'TIRE20260101', 'OUT', 'PRODUCT_OUTBOUND', 1, 'CK20260201001', 2000.00, 10000.00, 8000.00, 'NORMAL', '公斤', 1, '产品出库', '2026-02-01 14:00:00'),
+('PRODUCT', 2, 3, 'C-01-02', 'TIRE20260102', 'OUT', 'PRODUCT_OUTBOUND', 2, 'CK20260202001', 1500.00, 8000.00, 6500.00, 'NORMAL', '公斤', 1, '产品出库', '2026-02-02 14:00:00'),
+('PRODUCT', 3, 3, 'C-01-01', 'BELT20260103', 'OUT', 'PRODUCT_OUTBOUND', 3, 'CK20260203001', 800.00, 5000.00, 4200.00, 'NORMAL', '公斤', 1, '产品出库', '2026-02-03 14:00:00');
+
 -- 系统配置
 INSERT INTO sys_config (config_key, config_value, config_name, config_type, remark) VALUES
 ('system.name', '橡胶出入库管理系统', '系统名称', 'system', '系统显示名称'),

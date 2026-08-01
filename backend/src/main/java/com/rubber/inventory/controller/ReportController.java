@@ -1,9 +1,13 @@
 package com.rubber.inventory.controller;
 
+import com.rubber.inventory.annotation.OperationLog;
 import com.rubber.inventory.common.Result;
 import com.rubber.inventory.mapper.MaterialEntryMapper;
 import com.rubber.inventory.mapper.ProductOutboundMapper;
 import com.rubber.inventory.mapper.InventoryMapper;
+import com.rubber.inventory.mapper.InventoryTransactionMapper;
+import com.rubber.inventory.service.ExportService;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -22,6 +26,8 @@ public class ReportController {
     private final MaterialEntryMapper materialEntryMapper;
     private final ProductOutboundMapper productOutboundMapper;
     private final InventoryMapper inventoryMapper;
+    private final InventoryTransactionMapper inventoryTransactionMapper;
+    private final ExportService exportService;
 
     @GetMapping("/purchase")
     public Result<Map<String, Object>> purchaseReport(
@@ -194,6 +200,90 @@ public class ReportController {
         result.put("chartData", generateProfitChartData(startDate, endDate));
 
         return Result.success(result);
+    }
+
+    @GetMapping("/stock-movement")
+    public Result<Map<String, Object>> stockMovementReport(
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate,
+            @RequestParam(required = false) String itemType,
+            @RequestParam(required = false) Long itemId,
+            @RequestParam(required = false) Long warehouseId,
+            @RequestParam(required = false) String bizType,
+            @RequestParam(required = false) Long operatorId) {
+
+        Map<String, Object> result = new HashMap<>();
+        List<Map<String, Object>> list = new ArrayList<>();
+
+        try {
+            list = inventoryTransactionMapper.getMovementReport(startDate, endDate, itemType, itemId, warehouseId, bizType, operatorId);
+            if (list == null) list = new ArrayList<>();
+        } catch (Exception e) {
+            log.error("获取库存异动分析失败", e);
+            list = new ArrayList<>();
+        }
+
+        BigDecimal totalIn = BigDecimal.ZERO;
+        BigDecimal totalOut = BigDecimal.ZERO;
+        int transCount = 0;
+        int abnormalCount = 0;
+
+        for (Map<String, Object> item : list) {
+            totalIn = totalIn.add(toBigDecimal(item.get("inQty")));
+            totalOut = totalOut.add(toBigDecimal(item.get("outQty")));
+            transCount += toInt(item.get("transCount"));
+            abnormalCount += toInt(item.get("abnormalCount"));
+        }
+
+        Map<String, Object> summary = new HashMap<>();
+        summary.put("totalIn", totalIn);
+        summary.put("totalOut", totalOut);
+        summary.put("transCount", transCount);
+        summary.put("abnormalCount", abnormalCount);
+        summary.put("itemCount", list.size());
+
+        result.put("list", list);
+        result.put("summary", summary);
+        result.put("chartData", generateMovementChartData(startDate, endDate, itemType, itemId, warehouseId, bizType, operatorId));
+
+        return Result.success(result);
+    }
+
+    /**
+     * 导出库存异动分析Excel（与报表页查询口径一致）
+     */
+    @GetMapping("/stock-movement/export/excel")
+    @OperationLog(module = "统计报表", operation = "导出库存异动分析Excel")
+    public void exportStockMovement(@RequestParam(required = false) String startDate,
+                                    @RequestParam(required = false) String endDate,
+                                    @RequestParam(required = false) String itemType,
+                                    @RequestParam(required = false) Long itemId,
+                                    @RequestParam(required = false) Long warehouseId,
+                                    @RequestParam(required = false) String bizType,
+                                    @RequestParam(required = false) Long operatorId,
+                                    HttpServletResponse response) {
+        List<Map<String, Object>> list;
+        try {
+            list = inventoryTransactionMapper.getMovementReport(startDate, endDate, itemType, itemId, warehouseId, bizType, operatorId);
+            if (list == null) list = new ArrayList<>();
+        } catch (Exception e) {
+            log.error("导出库存异动分析失败", e);
+            list = new ArrayList<>();
+        }
+        exportService.exportStockMovementToExcel(list, response);
+    }
+
+    // 生成库存异动图表数据 - 基于真实数据
+    private List<Map<String, Object>> generateMovementChartData(String startDate, String endDate, String itemType,
+                                                                Long itemId, Long warehouseId, String bizType, Long operatorId) {
+        try {
+            LocalDate start = (startDate != null && !startDate.isEmpty()) ? LocalDate.parse(startDate) : LocalDate.now().minusDays(30);
+            LocalDate end = (endDate != null && !endDate.isEmpty()) ? LocalDate.parse(endDate) : LocalDate.now();
+            return inventoryTransactionMapper.getDailyMovement(start.toString(), end.toString(), itemType, itemId, warehouseId, bizType, operatorId);
+        } catch (Exception e) {
+            log.error("生成库存异动图表数据失败", e);
+            return Collections.emptyList();
+        }
     }
 
     // 生成采购图表数据 - 基于真实数据

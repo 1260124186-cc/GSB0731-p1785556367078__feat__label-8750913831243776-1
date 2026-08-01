@@ -115,17 +115,20 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
             quantityInKg = dto.getQuantity().multiply(new BigDecimal("1000"));
         }
 
-        // 检查库存是否足够 - 如果没有指定批次号，检查总库存
+        // 检查指定批次库存是否足够（严格按用户选中的仓库+批次，保证单据批次与扣减批次一致）
+        if (!StringUtils.hasText(dto.getBatchNo())) {
+            throw new BusinessException("请选择要出库的批次");
+        }
         BigDecimal availableStock = inventoryService.getAvailableStock(
                 Constants.ITEM_TYPE_PRODUCT,
                 dto.getProductId(),
                 dto.getWarehouseId(),
-                null  // 不限制批次号，检查该仓库该产品的总库存
+                dto.getBatchNo()
         );
         if (availableStock.compareTo(quantityInKg) < 0) {
             String msg = availableStock.compareTo(BigDecimal.ZERO) == 0
-                    ? "该产品在此仓库无库存，请先进行产品入库操作"
-                    : "库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤";
+                    ? "批次[" + dto.getBatchNo() + "]在出库仓库无库存，请确认批次号或先进行产品入库"
+                    : "批次[" + dto.getBatchNo() + "]库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤";
             throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH, msg);
         }
 
@@ -148,13 +151,17 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
 
         this.save(outbound);
 
-        // 扣减库存（使用转换后的公斤数）
-        inventoryService.decreaseStock(
+        // 严格按单据批次扣减库存（使用转换后的公斤数）
+        inventoryService.decreaseStockStrict(
                 Constants.ITEM_TYPE_PRODUCT,
                 dto.getProductId(),
                 dto.getWarehouseId(),
                 dto.getBatchNo(),
-                quantityInKg
+                quantityInKg,
+                Constants.BIZ_TYPE_PRODUCT_OUTBOUND,
+                outbound.getId(),
+                outbound.getOutboundNo(),
+                "产品出库"
         );
 
         log.info("产品出库成功: 单号={}, 产品={}, 数量={} 公斤", outbound.getOutboundNo(), product.getProductName(), quantityInKg);
@@ -177,7 +184,12 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 oldOutbound.getBatchNo(),
                 oldOutbound.getQuantity(),
                 oldOutbound.getUnitPrice(),
-                null
+                null,
+                Constants.CHANGE_TYPE_IN,
+                Constants.BIZ_TYPE_PRODUCT_OUTBOUND,
+                oldOutbound.getId(),
+                oldOutbound.getOutboundNo(),
+                "出库单修改回滚"
         );
 
         // 单位转换：如果是吨，转换为公斤
@@ -186,7 +198,22 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
             quantityInKg = dto.getQuantity().multiply(new BigDecimal("1000"));
         }
 
-        // 检查新的库存是否足够
+        // 检查新指定批次的库存是否足够（严格按用户选中的仓库+批次）
+        if (!StringUtils.hasText(dto.getBatchNo())) {
+            // 回滚库存恢复（严格作用于原单据批次）
+            inventoryService.decreaseStockStrict(
+                    Constants.ITEM_TYPE_PRODUCT,
+                    oldOutbound.getProductId(),
+                    oldOutbound.getWarehouseId(),
+                    oldOutbound.getBatchNo(),
+                    oldOutbound.getQuantity(),
+                    Constants.BIZ_TYPE_PRODUCT_OUTBOUND,
+                    oldOutbound.getId(),
+                    oldOutbound.getOutboundNo(),
+                    "出库单修改失败回滚"
+            );
+            throw new BusinessException("请选择要出库的批次");
+        }
         BigDecimal availableStock = inventoryService.getAvailableStock(
                 Constants.ITEM_TYPE_PRODUCT,
                 dto.getProductId(),
@@ -194,16 +221,20 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 dto.getBatchNo()
         );
         if (availableStock.compareTo(quantityInKg) < 0) {
-            // 回滚库存恢复
-            inventoryService.decreaseStock(
+            // 回滚库存恢复（严格作用于原单据批次）
+            inventoryService.decreaseStockStrict(
                     Constants.ITEM_TYPE_PRODUCT,
                     oldOutbound.getProductId(),
                     oldOutbound.getWarehouseId(),
                     oldOutbound.getBatchNo(),
-                    oldOutbound.getQuantity()
+                    oldOutbound.getQuantity(),
+                    Constants.BIZ_TYPE_PRODUCT_OUTBOUND,
+                    oldOutbound.getId(),
+                    oldOutbound.getOutboundNo(),
+                    "出库单修改失败回滚"
             );
             throw new BusinessException(ResultCode.STOCK_NOT_ENOUGH,
-                    "库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤");
+                    "批次[" + dto.getBatchNo() + "]库存不足，当前库存: " + availableStock + " 公斤, 出库数量: " + quantityInKg + " 公斤");
         }
 
         // 更新出库记录
@@ -220,13 +251,17 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
 
         this.updateById(outbound);
 
-        // 扣减新的库存（使用转换后的公斤数）
-        inventoryService.decreaseStock(
+        // 严格按单据批次扣减新的库存（使用转换后的公斤数）
+        inventoryService.decreaseStockStrict(
                 Constants.ITEM_TYPE_PRODUCT,
                 dto.getProductId(),
                 dto.getWarehouseId(),
                 dto.getBatchNo(),
-                quantityInKg
+                quantityInKg,
+                Constants.BIZ_TYPE_PRODUCT_OUTBOUND,
+                outbound.getId(),
+                outbound.getOutboundNo(),
+                "产品出库（修改）"
         );
 
         log.info("产品出库更新成功: 单号={}", outbound.getOutboundNo());
@@ -249,7 +284,12 @@ public class ProductOutboundServiceImpl extends ServiceImpl<ProductOutboundMappe
                 outbound.getBatchNo(),
                 outbound.getQuantity(),
                 outbound.getUnitPrice(),
-                null
+                null,
+                Constants.CHANGE_TYPE_IN,
+                Constants.BIZ_TYPE_PRODUCT_OUTBOUND,
+                outbound.getId(),
+                outbound.getOutboundNo(),
+                "出库单删除回滚"
         );
 
         this.removeById(id);

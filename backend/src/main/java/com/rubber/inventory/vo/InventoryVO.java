@@ -21,6 +21,8 @@ public class InventoryVO {
 
     private String itemName;
 
+    private String spec;
+
     private Long warehouseId;
 
     private String warehouseName;
@@ -28,6 +30,11 @@ public class InventoryVO {
     private String storageLocation;
 
     private String batchNo;
+
+    /**
+     * 批次状态：NORMAL-正常，FROZEN-冻结
+     */
+    private String batchStatus;
 
     private BigDecimal quantity;
 
