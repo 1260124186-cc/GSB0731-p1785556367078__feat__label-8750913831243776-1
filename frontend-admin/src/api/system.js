@@ -64,6 +64,17 @@ export function getProfitReport(params) {
   return request.get('/reports/profit', { params })
 }
 
+export function getStockMovementReport(params) {
+  return request.get('/reports/stock-movement', { params })
+}
+
+export function exportStockMovementReport(params) {
+  return request.get('/reports/stock-movement/export/excel', {
+    params,
+    responseType: 'blob'
+  })
+}
+
 // 数据备份
 export function getBackups() {
   return request.get('/backup')

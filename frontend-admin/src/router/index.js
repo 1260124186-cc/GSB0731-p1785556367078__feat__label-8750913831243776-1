@@ -114,6 +114,12 @@ const asyncRoutes = [
         meta: { title: '库存查询', roles: ['ADMIN', 'WAREHOUSE', 'USER'] }
       },
       {
+        path: 'transaction',
+        name: 'InventoryTransaction',
+        component: () => import('@/views/inventory/transaction/index.vue'),
+        meta: { title: '库存异动', roles: ['ADMIN', 'WAREHOUSE', 'USER'] }
+      },
+      {
         path: 'alert',
         name: 'InventoryAlert',
         component: () => import('@/views/inventory/alert/index.vue'),

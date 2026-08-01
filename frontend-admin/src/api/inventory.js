@@ -30,6 +30,33 @@ export function adjustStock(data) {
   return request.post('/inventory/adjust', data)
 }
 
+// 批次追踪
+export function getBatchTrace(params) {
+  return request.get('/inventory/batch-trace', { params })
+}
+
+// 修改批次状态
+export function updateBatchStatus(id, batchStatus) {
+  return request.put(`/inventory/${id}/batch-status`, { batchStatus })
+}
+
+// 库存异动
+export function getInventoryTransactions(params) {
+  return request.get('/inventory/transactions', { params })
+}
+
+// 库存异动操作人列表
+export function getTransactionOperators() {
+  return request.get('/inventory/transactions/operators')
+}
+
+export function exportInventoryTransactions(params) {
+  return request.get('/inventory/transactions/export/excel', {
+    params,
+    responseType: 'blob'
+  })
+}
+
 // 仓库
 export function getWarehouses(params) {
   return request.get('/warehouses', { params })
@@ -87,6 +114,21 @@ export function getInventoryAlerts(params) {
 
 export function handleInventoryAlert(id, data) {
   return request.put(`/inventory-alerts/${id}/handle`, data)
+}
+
+export function getAlertRecords(id) {
+  return request.get(`/inventory-alerts/${id}/records`)
+}
+
+export function checkInventoryAlerts() {
+  return request.post('/inventory-alerts/check')
+}
+
+export function exportInventoryAlerts(params) {
+  return request.get('/inventory-alerts/export/excel', {
+    params,
+    responseType: 'blob'
+  })
 }
 
 // 库存盘点
