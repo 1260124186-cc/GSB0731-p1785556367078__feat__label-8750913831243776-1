@@ -1,12 +1,14 @@
 package com.rubber.inventory.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.rubber.inventory.entity.Inventory;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -73,4 +75,35 @@ public interface InventoryMapper extends BaseMapper<Inventory> {
             "GROUP BY i.item_type, i.item_id " +
             "ORDER BY amount DESC")
     List<Map<String, Object>> getTurnoverReport();
+
+    /**
+     * 带筛选条件的库存分页查询（支持时间范围、供应商、批次状态，通过批次表关联）
+     */
+    @Select("<script>" +
+            "SELECT i.* FROM biz_inventory i " +
+            "<if test='supplierId != null or batchStatus != null'>" +
+            " LEFT JOIN biz_batch b ON i.batch_no = b.batch_no AND i.item_type = b.item_type AND i.item_id = b.item_id AND b.deleted = 0" +
+            "</if>" +
+            "WHERE i.deleted = 0 AND i.quantity > 0 " +
+            "<if test='itemType != null and itemType != \"\"'>AND i.item_type = #{itemType}</if> " +
+            "<if test='warehouseId != null'>AND i.warehouse_id = #{warehouseId}</if> " +
+            "<if test='itemId != null'>AND i.item_id = #{itemId}</if> " +
+            "<if test='batchNo != null and batchNo != \"\"'>AND i.batch_no = #{batchNo}</if> " +
+            "<if test='startTime != null'>AND i.update_time &gt;= #{startTime}</if> " +
+            "<if test='endTime != null'>AND i.update_time &lt;= #{endTime}</if> " +
+            "<if test='supplierId != null'>AND b.supplier_id = #{supplierId}</if> " +
+            "<if test='batchStatus != null and batchStatus != \"\"'>AND b.batch_status = #{batchStatus}</if> " +
+            "<if test='keyword != null and keyword != \"\"'>AND (i.batch_no LIKE CONCAT('%',#{keyword},'%') OR i.storage_location LIKE CONCAT('%',#{keyword},'%'))</if> " +
+            "ORDER BY i.update_time DESC" +
+            "</script>")
+    IPage<Inventory> selectInventoryPage(IPage<Inventory> page,
+                                         @Param("itemType") String itemType,
+                                         @Param("warehouseId") Long warehouseId,
+                                         @Param("itemId") Long itemId,
+                                         @Param("batchNo") String batchNo,
+                                         @Param("startTime") LocalDateTime startTime,
+                                         @Param("endTime") LocalDateTime endTime,
+                                         @Param("supplierId") Long supplierId,
+                                         @Param("batchStatus") String batchStatus,
+                                         @Param("keyword") String keyword);
 }

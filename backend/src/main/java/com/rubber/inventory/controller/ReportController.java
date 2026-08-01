@@ -4,6 +4,8 @@ import com.rubber.inventory.common.Result;
 import com.rubber.inventory.mapper.MaterialEntryMapper;
 import com.rubber.inventory.mapper.ProductOutboundMapper;
 import com.rubber.inventory.mapper.InventoryMapper;
+import com.rubber.inventory.service.InventoryMovementService;
+import com.rubber.inventory.vo.MovementAnalysisVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -22,6 +24,7 @@ public class ReportController {
     private final MaterialEntryMapper materialEntryMapper;
     private final ProductOutboundMapper productOutboundMapper;
     private final InventoryMapper inventoryMapper;
+    private final InventoryMovementService inventoryMovementService;
 
     @GetMapping("/purchase")
     public Result<Map<String, Object>> purchaseReport(
@@ -192,6 +195,59 @@ public class ReportController {
         result.put("list", list);
         result.put("summary", summary);
         result.put("chartData", generateProfitChartData(startDate, endDate));
+
+        return Result.success(result);
+    }
+
+    /**
+     * 库存异动分析报表（复用 list/summary/chartData 结构）
+     */
+    @GetMapping("/movement")
+    public Result<Map<String, Object>> movementReport(
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate,
+            @RequestParam(required = false) String itemType,
+            @RequestParam(required = false) Long warehouseId,
+            @RequestParam(required = false) String bizType,
+            @RequestParam(required = false) String changeType,
+            @RequestParam(required = false) Long operatorId,
+            @RequestParam(required = false) String batchNo,
+            @RequestParam(required = false) Long supplierId,
+            @RequestParam(required = false) String batchStatus) {
+
+        Map<String, Object> result = new HashMap<>();
+        com.rubber.inventory.dto.QueryDTO queryDTO = new com.rubber.inventory.dto.QueryDTO();
+        if (startDate != null && !startDate.isEmpty()) queryDTO.setStartDate(LocalDate.parse(startDate));
+        if (endDate != null && !endDate.isEmpty()) queryDTO.setEndDate(LocalDate.parse(endDate));
+        queryDTO.setItemType(itemType);
+        queryDTO.setWarehouseId(warehouseId);
+        queryDTO.setBizType(bizType);
+        queryDTO.setChangeType(changeType);
+        queryDTO.setOperatorId(operatorId);
+        queryDTO.setBatchNo(batchNo);
+        queryDTO.setSupplierId(supplierId);
+        queryDTO.setBatchStatus(batchStatus);
+
+        MovementAnalysisVO analysis = inventoryMovementService.analysis(queryDTO);
+
+        Map<String, Object> summary = new HashMap<>();
+        summary.put("totalAmount", analysis.getNetChange());
+        summary.put("totalQuantity", analysis.getTotalInQuantity());
+        summary.put("orderCount", analysis.getTotalMovements());
+        summary.put("avgPrice", analysis.getNetChange());
+        summary.put("abnormalCount", analysis.getAbnormalCount());
+        summary.put("duplicateCount", analysis.getDuplicateCount());
+        summary.put("manualCount", analysis.getManualCount());
+        summary.put("totalInQuantity", analysis.getTotalInQuantity());
+        summary.put("totalOutQuantity", analysis.getTotalOutQuantity());
+
+        result.put("list", analysis.getByItem());
+        result.put("summary", summary);
+        result.put("chartData", analysis.getTrend());
+        result.put("byBizType", analysis.getByBizType());
+        result.put("byChangeType", analysis.getByChangeType());
+        result.put("byWarehouse", analysis.getByWarehouse());
+        result.put("byOperator", analysis.getByOperator());
 
         return Result.success(result);
     }

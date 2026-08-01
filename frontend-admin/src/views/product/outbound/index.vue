@@ -51,8 +51,9 @@
         <el-table-column prop="outboundDate" label="出库日期" width="110">
           <template #default="{ row }">{{ formatDate(row.outboundDate) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" width="340" fixed="right">
           <template #default="{ row }">
+            <el-button class="table-btn table-btn-primary" @click="handleTrace(row)">追踪</el-button>
             <el-button class="table-btn table-btn-warning" @click="handleEdit(row)">编辑</el-button>
             <el-button class="table-btn table-btn-info" @click="handleView(row)">详情</el-button>
             <el-button class="table-btn table-btn-primary" @click="handlePrint(row)">打印</el-button>
@@ -193,6 +194,9 @@ import { getProductOutbounds, createProductOutbound, updateProductOutbound, dele
 import { getAllWarehouses } from '@/api/inventory'
 import { formatDate, formatMoney, formatQuantity, downloadBlob } from '@/utils'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
 
 const queryForm = reactive({ current: 1, size: 10, keyword: '', customerId: null, startDate: null, endDate: null })
 const dateRange = ref([])
@@ -305,5 +309,12 @@ const handlePrint = async (row) => {
   } catch (error) {
     ElMessage.error('打印失败')
   }
+}
+
+const handleTrace = (row) => {
+  router.push({
+    path: '/inventory/batch',
+    query: { batchNo: row.batchNo, itemType: 'PRODUCT', itemId: row.productId, itemName: row.productName }
+  })
 }
 </script>

@@ -42,4 +42,19 @@ public class InventoryVO {
     private LocalDate expiryDate;
 
     private Integer daysToExpiry;
+
+    /**
+     * 批次状态：NORMAL/CONSUMED/EXPIRED/FROZEN
+     */
+    private String batchStatus;
+
+    /**
+     * 是否存在未处理预警
+     */
+    private Boolean hasAlert;
+
+    /**
+     * 规格
+     */
+    private String specification;
 }

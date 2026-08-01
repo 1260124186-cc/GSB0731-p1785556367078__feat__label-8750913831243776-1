@@ -114,6 +114,18 @@ const asyncRoutes = [
         meta: { title: '库存查询', roles: ['ADMIN', 'WAREHOUSE', 'USER'] }
       },
       {
+        path: 'batch',
+        name: 'BatchTrace',
+        component: () => import('@/views/inventory/batch/index.vue'),
+        meta: { title: '批次追踪', roles: ['ADMIN', 'WAREHOUSE', 'USER'] }
+      },
+      {
+        path: 'movement',
+        name: 'InventoryMovement',
+        component: () => import('@/views/inventory/movement/index.vue'),
+        meta: { title: '库存异动', roles: ['ADMIN', 'WAREHOUSE', 'USER'] }
+      },
+      {
         path: 'alert',
         name: 'InventoryAlert',
         component: () => import('@/views/inventory/alert/index.vue'),
