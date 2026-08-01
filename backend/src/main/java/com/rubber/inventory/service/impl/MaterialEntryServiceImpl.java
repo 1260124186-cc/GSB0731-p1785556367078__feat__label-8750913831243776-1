@@ -8,6 +8,7 @@ import com.rubber.inventory.common.PageResult;
 import com.rubber.inventory.common.ResultCode;
 import com.rubber.inventory.dto.MaterialEntryDTO;
 import com.rubber.inventory.dto.QueryDTO;
+import com.rubber.inventory.dto.StockChangeContext;
 import com.rubber.inventory.entity.*;
 import com.rubber.inventory.exception.BusinessException;
 import com.rubber.inventory.mapper.*;
@@ -120,11 +121,12 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
         entry.setTotalAmount(totalAmount);
 
         // 设置操作人
-        entry.setOperatorId(getCurrentUserId());
+        Long operatorId = getCurrentUserId();
+        entry.setOperatorId(operatorId);
 
         this.save(entry);
 
-        // 更新库存
+        // 更新库存（带业务上下文，记录异动流水与批次档案）
         inventoryService.increaseStock(
                 Constants.ITEM_TYPE_MATERIAL,
                 dto.getMaterialId(),
@@ -133,7 +135,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 dto.getBatchNo(),
                 dto.getQuantity(),
                 dto.getUnitPrice(),
-                material.getShelfLifeDays()
+                material.getShelfLifeDays(),
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_INBOUND, "MATERIAL_ENTRY",
+                        entry.getId(), entry.getEntryNo(), operatorId, dto.getSupplierId(), dto.getRemark())
         );
 
         log.info("原料入库成功: 单号={}, 原料={}, 数量={}", entry.getEntryNo(), material.getMaterialName(), dto.getQuantity());
@@ -148,12 +152,15 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
         }
 
         // 先回滚原有库存
+        Long operatorId = getCurrentUserId();
         inventoryService.decreaseStock(
                 Constants.ITEM_TYPE_MATERIAL,
                 oldEntry.getMaterialId(),
                 oldEntry.getWarehouseId(),
                 oldEntry.getBatchNo(),
-                oldEntry.getQuantity()
+                oldEntry.getQuantity(),
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_INBOUND, "MATERIAL_ENTRY",
+                        oldEntry.getId(), oldEntry.getEntryNo(), operatorId, "修改入库单回滚")
         );
 
         // 更新入库记录
@@ -163,6 +170,7 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
 
         BigDecimal totalAmount = dto.getQuantity().multiply(dto.getUnitPrice());
         entry.setTotalAmount(totalAmount);
+        entry.setOperatorId(operatorId);
 
         this.updateById(entry);
 
@@ -178,7 +186,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 dto.getBatchNo(),
                 dto.getQuantity(),
                 dto.getUnitPrice(),
-                material != null ? material.getShelfLifeDays() : null
+                material != null ? material.getShelfLifeDays() : null,
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_INBOUND, "MATERIAL_ENTRY",
+                        entry.getId(), entry.getEntryNo(), operatorId, dto.getSupplierId(), dto.getRemark())
         );
 
         log.info("原料入库更新成功: 单号={}", entry.getEntryNo());
@@ -198,7 +208,9 @@ public class MaterialEntryServiceImpl extends ServiceImpl<MaterialEntryMapper, M
                 entry.getMaterialId(),
                 entry.getWarehouseId(),
                 entry.getBatchNo(),
-                entry.getQuantity()
+                entry.getQuantity(),
+                StockChangeContext.of(Constants.MOVEMENT_BIZ_INBOUND, "MATERIAL_ENTRY",
+                        entry.getId(), entry.getEntryNo(), getCurrentUserId(), "删除入库单回滚")
         );
 
         this.removeById(id);

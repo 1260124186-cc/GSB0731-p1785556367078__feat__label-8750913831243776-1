@@ -14,6 +14,7 @@ import com.itextpdf.layout.element.Table;
 import com.itextpdf.layout.properties.TextAlignment;
 import com.itextpdf.layout.properties.UnitValue;
 import com.rubber.inventory.service.ExportService;
+import com.rubber.inventory.vo.InventoryMovementVO;
 import com.rubber.inventory.vo.MaterialEntryVO;
 import com.rubber.inventory.vo.ProductOutboundVO;
 import jakarta.servlet.http.HttpServletResponse;
@@ -339,6 +340,85 @@ public class ExportServiceImpl implements ExportService {
         } catch (IOException e) {
             log.error("导出PDF失败", e);
             throw new RuntimeException("导出PDF失败", e);
+        }
+    }
+
+    // ============== 库存异动导出 ==============
+
+    @Override
+    public void exportMovementsToExcel(List<InventoryMovementVO> movements, HttpServletResponse response) {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("库存异动");
+
+            CellStyle headerStyle = createHeaderStyle(workbook);
+            CellStyle dataStyle = createDataStyle(workbook);
+            CellStyle moneyStyle = createMoneyStyle(workbook);
+
+            String[] headers = {"异动单号", "物料类型", "物料编号", "物料名称", "规格", "批次号", "仓库", "库位",
+                    "业务类型", "异动性质", "方向", "数量", "变动前", "变动后", "单价(元)", "金额(元)",
+                    "关联单据", "操作人", "异动时间", "备注"};
+            Row headerRow = sheet.createRow(0);
+            for (int i = 0; i < headers.length; i++) {
+                org.apache.poi.ss.usermodel.Cell cell = headerRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, 4200);
+            }
+
+            int rowNum = 1;
+            for (InventoryMovementVO m : movements) {
+                Row row = sheet.createRow(rowNum++);
+                createCell(row, 0, m.getMovementNo(), dataStyle);
+                createCell(row, 1, "MATERIAL".equals(m.getItemType()) ? "原料" : "产品", dataStyle);
+                createCell(row, 2, m.getItemCode(), dataStyle);
+                createCell(row, 3, m.getItemName(), dataStyle);
+                createCell(row, 4, m.getSpecification(), dataStyle);
+                createCell(row, 5, m.getBatchNo(), dataStyle);
+                createCell(row, 6, m.getWarehouseName(), dataStyle);
+                createCell(row, 7, m.getStorageLocation(), dataStyle);
+                createCell(row, 8, bizTypeName(m.getBizType()), dataStyle);
+                createCell(row, 9, changeTypeName(m.getChangeType()), dataStyle);
+                createCell(row, 10, "IN".equals(m.getDirection()) ? "入库" : "出库", dataStyle);
+                createCell(row, 11, formatDecimal(m.getQuantity()), dataStyle);
+                createCell(row, 12, formatDecimal(m.getBeforeQuantity()), dataStyle);
+                createCell(row, 13, formatDecimal(m.getAfterQuantity()), dataStyle);
+                createCell(row, 14, formatDecimal(m.getUnitPrice()), moneyStyle);
+                createCell(row, 15, formatDecimal(m.getTotalAmount()), moneyStyle);
+                createCell(row, 16, m.getRelatedBillNo(), dataStyle);
+                createCell(row, 17, m.getOperatorName(), dataStyle);
+                createCell(row, 18, m.getOccurrenceTime() != null
+                        ? m.getOccurrenceTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : "", dataStyle);
+                createCell(row, 19, m.getRemark(), dataStyle);
+            }
+
+            String filename = "库存异动_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss")) + ".xlsx";
+            setExcelResponse(response, filename);
+            workbook.write(response.getOutputStream());
+        } catch (IOException e) {
+            log.error("导出异动Excel失败", e);
+            throw new RuntimeException("导出Excel失败", e);
+        }
+    }
+
+    private String bizTypeName(String bizType) {
+        if (bizType == null) return "";
+        switch (bizType) {
+            case "INBOUND": return "入库";
+            case "OUTBOUND": return "出库";
+            case "ADJUST": return "库存调整";
+            case "CHECK": return "盘点差异";
+            default: return bizType;
+        }
+    }
+
+    private String changeTypeName(String changeType) {
+        if (changeType == null) return "";
+        switch (changeType) {
+            case "NORMAL": return "正常";
+            case "MANUAL": return "人工调整";
+            case "ABNORMAL": return "异常波动";
+            case "DUPLICATE": return "重复操作";
+            default: return changeType;
         }
     }
 

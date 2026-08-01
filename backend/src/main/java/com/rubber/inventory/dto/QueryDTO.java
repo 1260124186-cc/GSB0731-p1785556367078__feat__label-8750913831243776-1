@@ -64,4 +64,49 @@ public class QueryDTO {
      * 物料类型
      */
     private String itemType;
+
+    /**
+     * 物料ID
+     */
+    private Long itemId;
+
+    /**
+     * 批次号
+     */
+    private String batchNo;
+
+    /**
+     * 异动业务类型
+     */
+    private String bizType;
+
+    /**
+     * 异动性质
+     */
+    private String changeType;
+
+    /**
+     * 操作人ID
+     */
+    private Long operatorId;
+
+    /**
+     * 预警级别
+     */
+    private String alertLevel;
+
+    /**
+     * 处理状态（预警）
+     */
+    private String alertStatus;
+
+    /**
+     * 预警来源
+     */
+    private String source;
+
+    /**
+     * 批次状态
+     */
+    private String batchStatus;
 }
