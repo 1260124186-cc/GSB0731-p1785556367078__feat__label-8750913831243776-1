@@ -64,4 +64,14 @@ public class QueryDTO {
      * 物料类型
      */
     private String itemType;
+
+    /**
+     * 物料ID（原料ID或产品ID）
+     */
+    private Long itemId;
+
+    /**
+     * 操作人ID
+     */
+    private Long operatorId;
 }

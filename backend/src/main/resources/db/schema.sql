@@ -289,7 +289,7 @@ CREATE TABLE IF NOT EXISTS biz_product_outbound (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
     outbound_no VARCHAR(50) NOT NULL COMMENT '出库单号',
     product_id BIGINT NOT NULL COMMENT '产品ID',
-    batch_no VARCHAR(50) NOT NULL COMMENT '批次号',
+    batch_no VARCHAR(50) COMMENT '批次号(首批次，多批次见明细表)',
     quantity DECIMAL(15,2) NOT NULL COMMENT '数量',
     unit VARCHAR(20) NOT NULL COMMENT '单位',
     unit_price DECIMAL(15,4) NOT NULL COMMENT '单价',
@@ -312,6 +312,25 @@ CREATE TABLE IF NOT EXISTS biz_product_outbound (
     INDEX idx_customer_id (customer_id),
     INDEX idx_outbound_date (outbound_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='产品出库表';
+
+-- 产品出库拆批明细表（记录FIFO扣减的每个批次）
+CREATE TABLE IF NOT EXISTS biz_product_outbound_detail (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    outbound_id BIGINT NOT NULL COMMENT '出库单ID',
+    outbound_no VARCHAR(50) NOT NULL COMMENT '出库单号',
+    inventory_id BIGINT COMMENT '库存记录ID',
+    batch_no VARCHAR(50) NOT NULL COMMENT '批次号',
+    storage_location VARCHAR(50) COMMENT '库位',
+    before_quantity DECIMAL(15,2) NOT NULL DEFAULT 0 COMMENT '扣减前库存',
+    deducted_quantity DECIMAL(15,2) NOT NULL DEFAULT 0 COMMENT '本次扣减数量',
+    after_quantity DECIMAL(15,2) NOT NULL DEFAULT 0 COMMENT '扣减后库存',
+    avg_cost DECIMAL(15,4) COMMENT '库存成本单价',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    INDEX idx_outbound_id (outbound_id),
+    INDEX idx_batch_no (batch_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='产品出库拆批明细表';
 
 -- 库存表
 CREATE TABLE IF NOT EXISTS biz_inventory (
@@ -391,6 +410,118 @@ CREATE TABLE IF NOT EXISTS biz_inventory_check_detail (
     deleted INT DEFAULT 0 COMMENT '逻辑删除',
     INDEX idx_check_id (check_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='库存盘点明细表';
+
+-- =====================================================
+-- 批次追踪模块
+-- =====================================================
+
+-- 批次主表
+CREATE TABLE IF NOT EXISTS biz_batch (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    batch_no VARCHAR(50) NOT NULL COMMENT '批次号',
+    item_type VARCHAR(20) NOT NULL COMMENT '物料类型：MATERIAL-原料，PRODUCT-产品',
+    item_id BIGINT NOT NULL COMMENT '物料ID',
+    warehouse_id BIGINT COMMENT '入库仓库ID',
+    storage_location VARCHAR(50) COMMENT '库位编号',
+    supplier_id BIGINT COMMENT '供应商ID（原料入库时）',
+    customer_id BIGINT COMMENT '客户ID（产品出库时）',
+    source_type VARCHAR(30) NOT NULL COMMENT '批次来源：MATERIAL_ENTRY-原料入库，PRODUCT_INBOUND-产品入库，INVENTORY_ADJUST-库存调整，INVENTORY_CHECK-盘点调整',
+    source_id BIGINT COMMENT '来源单据ID',
+    source_no VARCHAR(50) COMMENT '来源单据号',
+    production_date DATE COMMENT '生产日期',
+    expiry_date DATE COMMENT '过期日期',
+    initial_quantity DECIMAL(15,2) NOT NULL DEFAULT 0 COMMENT '初始数量',
+    current_quantity DECIMAL(15,2) NOT NULL DEFAULT 0 COMMENT '当前数量',
+    unit VARCHAR(20) DEFAULT '公斤' COMMENT '单位',
+    unit_price DECIMAL(15,4) DEFAULT 0 COMMENT '单价/成本',
+    batch_status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' COMMENT '批次状态：ACTIVE-正常，FROZEN-冻结，EXHAUSTED-耗尽，EXPIRED-过期',
+    operator_id BIGINT COMMENT '操作人ID',
+    remark VARCHAR(500) COMMENT '备注',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    UNIQUE KEY uk_batch_no (batch_no, deleted),
+    INDEX idx_item (item_type, item_id),
+    INDEX idx_warehouse_id (warehouse_id),
+    INDEX idx_batch_status (batch_status),
+    INDEX idx_source (source_type, source_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='批次主表';
+
+-- 批次流水表（库存异动记录）
+CREATE TABLE IF NOT EXISTS biz_batch_transaction (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    batch_id BIGINT COMMENT '批次ID',
+    batch_no VARCHAR(50) NOT NULL COMMENT '批次号',
+    item_type VARCHAR(20) NOT NULL COMMENT '物料类型：MATERIAL-原料，PRODUCT-产品',
+    item_id BIGINT NOT NULL COMMENT '物料ID',
+    warehouse_id BIGINT COMMENT '仓库ID',
+    storage_location VARCHAR(50) COMMENT '库位编号',
+    transaction_type VARCHAR(30) NOT NULL COMMENT '异动类型：MATERIAL_IN-原料入库，PRODUCT_OUT-产品出库，INVENTORY_ADJUST_IN-调整入库，INVENTORY_ADJUST_OUT-调整出库，INVENTORY_CHECK-盘点调整，BATCH_TRANSFER-批次调拨',
+    direction VARCHAR(10) NOT NULL COMMENT '方向：IN-入库增加，OUT-出库减少',
+    quantity DECIMAL(15,2) NOT NULL COMMENT '变动数量',
+    before_quantity DECIMAL(15,2) COMMENT '变动前数量',
+    after_quantity DECIMAL(15,2) COMMENT '变动后数量',
+    unit_price DECIMAL(15,4) COMMENT '单价',
+    source_type VARCHAR(30) COMMENT '来源单据类型',
+    source_id BIGINT COMMENT '来源单据ID',
+    source_no VARCHAR(50) COMMENT '来源单据号',
+    related_batch_no VARCHAR(50) COMMENT '关联批次号（调拨时）',
+    operator_id BIGINT COMMENT '操作人ID',
+    operator_name VARCHAR(50) COMMENT '操作人姓名',
+    transaction_time DATETIME NOT NULL COMMENT '异动时间',
+    remark VARCHAR(500) COMMENT '备注',
+    is_abnormal TINYINT DEFAULT 0 COMMENT '是否异常：0-正常，1-异常',
+    abnormal_type VARCHAR(50) COMMENT '异常类型：REPEAT_OPERATION-重复操作，LARGE_FLUCTUATION-大幅波动，NEGATIVE_STOCK-负库存，UNUSUAL_TIME-非工作时间',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    INDEX idx_batch_id (batch_id),
+    INDEX idx_batch_no (batch_no),
+    INDEX idx_item (item_type, item_id),
+    INDEX idx_warehouse_id (warehouse_id),
+    INDEX idx_transaction_type (transaction_type),
+    INDEX idx_transaction_time (transaction_time),
+    INDEX idx_operator_id (operator_id),
+    INDEX idx_is_abnormal (is_abnormal)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='批次流水/库存异动记录表';
+
+-- =====================================================
+-- 库存预警增强（扩展现有表 + 预警处理记录表）
+-- =====================================================
+
+-- 扩展库存预警表字段
+ALTER TABLE biz_inventory_alert
+    ADD COLUMN alert_level VARCHAR(20) DEFAULT 'MEDIUM' COMMENT '预警级别：LOW-低，MEDIUM-中，HIGH-高，CRITICAL-紧急' AFTER alert_type,
+    ADD COLUMN threshold_value DECIMAL(15,2) COMMENT '触发阈值' AFTER alert_level,
+    ADD COLUMN current_value DECIMAL(15,2) COMMENT '当前值（库存数量/距过期天数）' AFTER threshold_value,
+    ADD COLUMN trigger_condition VARCHAR(200) COMMENT '触发条件描述' AFTER current_value,
+    ADD COLUMN warehouse_id BIGINT COMMENT '仓库ID' AFTER item_id,
+    ADD COLUMN batch_no VARCHAR(50) COMMENT '批次号' AFTER warehouse_id,
+    ADD COLUMN alert_source VARCHAR(30) DEFAULT 'SCHEDULED' COMMENT '预警来源：SCHEDULED-定时检查，REALTIME-实时触发，MANUAL-手动创建' AFTER batch_no,
+    ADD COLUMN handle_status VARCHAR(20) DEFAULT 'PENDING' COMMENT '处理状态：PENDING-待处理，PROCESSING-处理中，RESOLVED-已解决，IGNORED-已忽略' AFTER is_handled,
+    ADD INDEX idx_alert_level (alert_level),
+    ADD INDEX idx_handle_status (handle_status),
+    ADD INDEX idx_warehouse_id (warehouse_id);
+
+-- 预警处理记录表（支持多次处理流转）
+CREATE TABLE IF NOT EXISTS biz_inventory_alert_handle (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    alert_id BIGINT NOT NULL COMMENT '预警ID',
+    handle_status VARCHAR(20) NOT NULL COMMENT '处理状态：PENDING-待处理，PROCESSING-处理中，RESOLVED-已解决，IGNORED-已忽略',
+    handle_action VARCHAR(50) COMMENT '处理动作：CONFIRM-确认，SUPPLEMENT-补货，TRANSFER-调拨，EXPIRE-报废，IGNORE-忽略，OTHER-其他',
+    handler_id BIGINT COMMENT '处理人ID',
+    handler_name VARCHAR(50) COMMENT '处理人姓名',
+    handle_time DATETIME NOT NULL COMMENT '处理时间',
+    handle_remark VARCHAR(1000) COMMENT '处理备注',
+    before_quantity DECIMAL(15,2) COMMENT '处理前库存',
+    after_quantity DECIMAL(15,2) COMMENT '处理后库存',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    INDEX idx_alert_id (alert_id),
+    INDEX idx_handler_id (handler_id),
+    INDEX idx_handle_time (handle_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='库存预警处理记录表';
 
 -- =====================================================
 -- 初始化数据
